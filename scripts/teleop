@@ -481,7 +481,8 @@ case "${1:-}" in
       if lab "pgrep -f '[s]cripts/yam_live.py' > /dev/null"; then echo "a YAM session is running: showing its cameras only (the ZED is added when no session runs)"
       else ALL_VIEWS="$YAM_VIEWS,zed=$U/zed"; fi;;
     esac
-    ensure_cameras 3600 "$ALL_VIEWS" "$YAM_VIEW_ARGS"; echo "Camera view: $URL$([ "$RELOAD" = 1 ] && echo '   (restarted: reload the page)')";;
+    case "$ALL_VIEWS" in *"zed=$U/zed"*) ALL_ARGS="$YAM_VIEW_ARGS --left-half zed";; *) ALL_ARGS=$YAM_VIEW_ARGS;; esac   # the ZED gives both eyes: show one
+    ensure_cameras 3600 "$ALL_VIEWS" "$ALL_ARGS"; echo "Camera view: $URL$([ "$RELOAD" = 1 ] && echo '   (restarted: reload the page)')";;
   episodes)
     if [ -n "${2:-}" ]; then lab "cd ~/$LAB_DIR && python3 scripts/episode_inspect.py episodes/$2"
     else lab "cd ~/$LAB_DIR/episodes 2>/dev/null && for s in */; do [ -f \"\$s/session.json\" ] && echo \"\${s%/}: \$(ls -d \$s/episode_[0-9][0-9][0-9][0-9] 2>/dev/null | wc -l) demos, \$(du -sh \$s | cut -f1)\"; done; df -h . | awk 'NR==2{print \"free disk: \"\$4}'"; fi;;

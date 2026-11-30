@@ -52,10 +52,12 @@ def jaws_at_top(img) -> bool | None:
 class View(threading.Thread):
     """Pulls one camera-wall stream while watched; keeps only the newest re-encoded frame."""
 
-    def __init__(self, key: str, upstream: str, width: int, quality: int, upright: bool = False, url: str | None = None):
+    def __init__(self, key: str, upstream: str, width: int, quality: int, upright: bool = False, url: str | None = None,
+                 left_half: bool = False):
         super().__init__(daemon=True)
         self.key, self.url, self.width, self.quality = key, url or f"{upstream}/cam/{key}", width, quality
         self.upright, self.turned, self.votes, self.turns = upright, False, 0, 0
+        self.left_half = left_half   # a stereo camera's picture holds both eyes side by side: keep the left one
         self.cv = threading.Condition()
         self.frame: bytes | None = None
         self.seq = 0
@@ -91,6 +93,8 @@ class View(threading.Thread):
                 print(f"{time.strftime('%H:%M:%S')} {self.key}: picture {'upside down, now turned' if self.turned else 'upright again'}", flush=True)
             if self.turned:
                 img = cv2.rotate(img, cv2.ROTATE_180)
+        if self.left_half:
+            img = img[:, : img.shape[1] // 2]
         h, w = img.shape[:2]
         if w > self.width:
             img = cv2.resize(img, (self.width, int(h * self.width / w)), interpolation=cv2.INTER_AREA)
@@ -253,6 +257,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--big", default="", help="views (comma list, in order) shown large on a top row, the others below; "
                     "sent --big-width wide (e.g. the YAM wrist cameras)")
     ap.add_argument("--big-width", type=int, default=640)
+    ap.add_argument("--left-half", default="", help="views (comma list) of a stereo camera that gives both eyes side by side: "
+                    "only the left eye is shown")
     ap.add_argument("--duration", type=float, help="exit after this many seconds")
     args = ap.parse_args(argv)
     if not args.upstream.startswith("http://127.0.0.1:"):
@@ -271,7 +277,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: --big {args.big!r}: every one must be in --views", file=sys.stderr)
         return 2
     views = {k: View(k, args.upstream, args.big_width if k in big else args.width, args.quality, k in args.upright.split(","),
-                     sources[k]) for k in keys}  # fmt: skip
+                     sources[k], k in args.left_half.split(",")) for k in keys}  # fmt: skip
     info = f"{args.fps:g} fps max, {args.width}px wide" + (f" ({', '.join(big)}: {args.big_width}px)" if big else "")
     info += f", JPEG quality {args.quality}"
     srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(views, args.fps, info, big))
