@@ -26,6 +26,22 @@ class DepthCodeTests(unittest.TestCase):
         for zi, gi in zip(z[2:6], g[2:6]):
             self.assertLess(abs(lab_rgbd.decode_depth(float(gi)) - zi), 0.006)
 
+    @unittest.skipIf(np is None, "numpy not installed")
+    def test_recorded_depth_is_exact_millimetres(self):
+        try:
+            import cv2
+        except ImportError:
+            self.skipTest("cv2 not installed")
+        z = np.zeros((8, 16), dtype=np.uint16)
+        z[2, 3], z[5, 9] = 437, 2890
+        png = lab_rgbd.depth_png(z, 0.001, (16, 8), cv2, np)
+        self.assertEqual(png[:4], b"\x89PNG")
+        back = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_UNCHANGED)
+        self.assertEqual((back.dtype, back.shape), (np.uint16, (8, 16)))
+        self.assertTrue((back == z).all())
+        half = cv2.imdecode(np.frombuffer(lab_rgbd.depth_png(z, 0.0001, (16, 8), cv2, np), np.uint8), cv2.IMREAD_UNCHANGED)
+        self.assertEqual((int(half[2, 3]), int(half[5, 9]), int(half[0, 0])), (44, 289, 0))  # other sensor units: still millimetres
+
     def test_page_uses_the_same_range(self):
         page = (ROOT / "scripts/web/headset.html").read_text()
         m = re.search(r"const DEPTH_NEAR = ([0-9.]+), DEPTH_FAR = ([0-9.]+);", page)

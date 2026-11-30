@@ -14,6 +14,7 @@ Events go to stdout, one JSON object per line: ready, status (once a second), st
 
 Per camera and episode:
     cam_<name>.mjpeg          the JPEG frames exactly as the camera wall sent them, back to back
+    cam_<name>.pngs           the same for a camera that sends PNG (rs_depth: 16-bit distances, lab_rgbd.py)
     cam_<name>.frames.jsonl   one line per frame: {"i": index, "t": monotonic ns, "off": byte offset, "len": bytes}
 
 "t" is THIS host's monotonic clock when the last byte of the frame arrived. The camera wall supplies
@@ -39,6 +40,7 @@ from typing import Any, BinaryIO, TextIO
 RING_FRAMES = 120  # about 4 s at 30 fps
 MAX_QUEUE = 900  # frames waiting for the disk; beyond this they are dropped and counted
 STOP_GRACE_S = 0.5
+PNG = b"\x89PNG\r\n\x1a\n"
 URL_RE = re.compile(r"http://127\.0\.0\.1:\d{2,5}/[\w./?=&-]*")
 
 
@@ -65,8 +67,8 @@ def read_frames(resp: Any):  # type: ignore[no-untyped-def]
         data = resp.read(length)
         if len(data) != length:
             return
-        if data[:2] != b"\xff\xd8" or data[-2:] != b"\xff\xd9":
-            raise ValueError("part is not a JPEG")
+        if not (data[:2] == b"\xff\xd8" and data[-2:] == b"\xff\xd9") and data[:8] != PNG:
+            raise ValueError("part is not a JPEG or a PNG")
         yield data
 
 
@@ -106,8 +108,9 @@ class Episode:
         self.files: dict[str, tuple[BinaryIO, TextIO]] = {}
         self.stats = {c: {"frames": 0, "bytes": 0, "first_t": None, "last_t": None, "max_gap_ms": 0.0} for c in cams}
         self.past_end: set = set()
+        self.video: dict[str, Path] = {}  # named at the camera's first frame: .mjpeg, or .pngs for a camera that sends PNG
         for c in cams:
-            self.files[c] = ((directory / f"cam_{c}.mjpeg").open("xb"), (directory / f"cam_{c}.frames.jsonl").open("x", encoding="utf-8"))
+            self.files[c] = (None, (directory / f"cam_{c}.frames.jsonl").open("x", encoding="utf-8"))  # type: ignore[assignment]
 
     def add(self, cam: str, t: int, jpeg: bytes) -> None:
         if t < self.t0:
@@ -116,6 +119,10 @@ class Episode:
             self.past_end.add(cam)
             return
         s, (fv, fi) = self.stats[cam], self.files[cam]
+        if fv is None:
+            self.video[cam] = self.dir / f"cam_{cam}.{'pngs' if jpeg[:8] == PNG else 'mjpeg'}"
+            fv = self.video[cam].open("xb")
+            self.files[cam] = (fv, fi)
         fi.write(json.dumps({"i": s["frames"], "t": t, "off": s["bytes"], "len": len(jpeg)}, separators=(",", ":")) + "\n")
         fv.write(jpeg)
         if s["last_t"] is not None:
@@ -124,7 +131,11 @@ class Episode:
         s["frames"], s["bytes"], s["last_t"] = s["frames"] + 1, s["bytes"] + len(jpeg), t
 
     def close(self) -> dict:
-        for fv, fi in self.files.values():
+        for c, (fv, fi) in self.files.items():
+            if fv is None:  # no frame came: the empty file says so, as before
+                self.video[c] = self.dir / f"cam_{c}.mjpeg"
+                fv = self.video[c].open("xb")
+                self.files[c] = (fv, fi)
             fv.close()
             fi.close()
         for s in self.stats.values():
@@ -135,7 +146,7 @@ class Episode:
     def delete(self) -> None:
         self.close()
         for c in self.files:
-            for p in (self.dir / f"cam_{c}.mjpeg", self.dir / f"cam_{c}.frames.jsonl"):
+            for p in (self.video[c], self.dir / f"cam_{c}.frames.jsonl"):
                 p.unlink(missing_ok=True)
 
 

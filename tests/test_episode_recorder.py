@@ -147,6 +147,24 @@ class EpisodeRecorderTests(unittest.TestCase):
         sess = json.loads((Path(self.tmp.name) / "sess" / "session.json").read_text())
         self.assertEqual((sess["format"], sess["tool"], set(sess["steps_fields"])), (er.FORMAT, "test", set(er.FIELDS)))
 
+    def test_a_camera_that_sends_png_is_saved_as_pngs(self) -> None:
+        import episode_cameras as ec
+
+        d = Path(self.tmp.name) / "png_ep"
+        d.mkdir()
+        e = ec.Episode(d, 0, ["rs_color", "rs_depth", "silent"])
+        jpeg, png = b"\xff\xd8abc\xff\xd9", ec.PNG + b"depth" + b"IEND\0\0\0\0"
+        for t in (10, 20):
+            e.add("rs_color", t, jpeg)
+            e.add("rs_depth", t, png)
+        stats = e.close()
+        self.assertEqual((d / "cam_rs_depth.pngs").read_bytes(), png * 2)
+        self.assertEqual((d / "cam_rs_color.mjpeg").read_bytes(), jpeg * 2)
+        self.assertEqual((d / "cam_silent.mjpeg").read_bytes(), b"")
+        self.assertEqual(stats["rs_depth"]["frames"], 2)
+        e.delete()
+        self.assertEqual(list(d.iterdir()), [])
+
     def test_a_held_or_missing_button_never_starts_an_episode(self) -> None:
         self.make()
         self.ticks(10, a=True)  # held from the start: no release was seen

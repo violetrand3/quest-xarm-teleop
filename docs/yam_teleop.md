@@ -112,11 +112,14 @@ Each demo (`episode_0001/`, ...):
 | `steps.jsonl` | one row per control step (50 Hz). For each arm, `left` and `right`: clutch and arm state, commanded and measured joints with the gripper opening (`q_cmd`, `q_meas`; 0 = closed, 1 = open), the tool pose from the measured joints (`tcp_p`, `tcp_q`: metres, quaternion x y z w, world frame), the tool target, the gripper command, trigger, side grip, the controller's pose, and the notes |
 | `view_rs_color.mp4` | the RealSense video, for watching |
 | `cam_rs_color.frames.jsonl` (+ `.mjpeg` on the lab host) | every RealSense frame with its time on the rows' clock |
+| `depth_rs_depth.mkv`, `view_rs_depth.mp4` | with `rs_depth` in `YAM_RECORD_CAMS` (needs `YAM_STEREO=depth`): the distance of every pixel of the RealSense colour picture. The `.mkv` holds the numbers exactly (FFV1, 16-bit grey, millimetres, 0 = nothing measured, as the sensor measured them); the `.mp4` is for looking at (near dark, 2 m and beyond white, black = nothing measured). `cam_rs_depth.frames.jsonl` has each frame's time (+ `cam_rs_depth.pngs`, the frames as 16-bit PNG, on the lab host). `rs_depth_camera.json` in the session folder has the lens data (fx, fy, cx, cy) that turns a pixel and its distance into a point. About 4.7 MB a second on the lab host, 2.2 MB a second in the `.mkv` |
 | `events.jsonl`, `meta.json` | clutch changes and faults; duration, following time, travel, gripper range, camera statistics |
 
 `session.json` describes every field (format `quest-yam-bimanual-episode-v1`). The world frame: origin on the table
-midway between the two bases, x away from the operator, y to the left, z up. Only the RealSense is recorded
-(`YAM_RECORD_CAMS`); the wrist webcams are shown on the camera page but not recorded yet.
+midway between the two bases, x away from the operator, y to the left, z up. `YAM_RECORD_CAMS` names the cameras
+recorded: `rs_color`, `rs_depth`, `left_wrist`, `right_wrist`, `zed` (both eyes side by side); each gets its own
+`view_<camera>.mp4` and `cam_<camera>.frames.jsonl`. Read the depth with, for example,
+`ffmpeg -i depth_rs_depth.mkv -f rawvideo -pix_fmt gray16le -` (960 x 540 little-endian 16-bit numbers a frame).
 
 ## Known limitations
 

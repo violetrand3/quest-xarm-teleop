@@ -3,8 +3,12 @@
 #   1. on the lab host, makes view_<camera>.mp4 (H.264) next to each episode's camera recordings, all cameras and episodes
 #      at once (at most 4 at a time, lowest priority, so other work on the lab host is not slowed); a view file that is
 #      already there is kept,
+#      A depth recording (cam_rs_depth.pngs: 16-bit distances, YAM_RECORD_CAMS=rs_depth) becomes two files:
+#      depth_rs_depth.mkv, the same numbers exactly (FFV1, 16-bit grey, millimetres, 0 = nothing measured), and
+#      view_rs_depth.mp4 for looking at (near dark, far bright, 2 m and beyond white, black = nothing measured);
+#      rs_depth_camera.json in the session folder has the lens data that turns a pixel and its distance into a point,
 #   2. copies the session to this PC WITHOUT the raw camera recordings (cam_*.mjpeg, about 0.7 MB/s per camera): the
-#      view files, steps, frame times and events. The raw recordings stay on the lab host (nothing there is deleted);
+#      view files, the depth files, steps, frame times and events. The raw recordings stay on the lab host (nothing there is deleted);
 #      scripts/ops/episodes_fetch.sh <session> copies everything, raw recordings included.
 # Usage: episodes_videos.sh <session name>
 set -u
@@ -31,12 +35,35 @@ print(min((5, 10, 15, 20, 25, 30, 60), key=lambda v: abs(v - f)))' "$e/meta.json
     && echo "$out: $(ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=nb_read_frames,width,height -of csv=p=0 "$out") (width,height,frames), $(du -h "$out" | cut -f1)" \
     || { rm -f "$tmp"; echo "$out: FAILED"; return 1; }
 }
-export -f one
-ls episode_[0-9][0-9][0-9][0-9]/cam_*.mjpeg > /dev/null 2>&1 || { echo "no camera recordings in $PWD"; exit 0; }
-printf '%s\0' episode_[0-9][0-9][0-9][0-9]/cam_*.mjpeg | xargs -0 -n 1 -P 4 bash -c 'one "$1"' _
+depth() {   # <episode dir>/cam_<camera>.pngs -> depth_<camera>.mkv (the same numbers) and view_<camera>.mp4 (to look at)
+  f=$1; e=$(dirname "$f"); c=$(basename "$f" .pngs); c=${c#cam_}; out=$e/depth_$c.mkv; view=$e/view_$c.mp4
+  r=$(python3 -c 'import json,sys
+try: f = json.load(open(sys.argv[1]))["cameras"][sys.argv[2]]["fps"]
+except Exception: f = 30
+print(min((5, 10, 15, 20, 25, 30, 60), key=lambda v: abs(v - f)))' "$e/meta.json" "$c" 2> /dev/null); r=${r:-30}
+  [ -s "$out" ] && [ "$out" -nt "$f" ] && [ -s "$view" ] && [ "$view" -nt "$f" ] && { echo "$out: already made"; return 0; }
+  nice -n 19 ffmpeg -nostdin -loglevel error -y -f image2pipe -c:v png -framerate "$r" -i "$f" \
+      -map 0:v -c:v ffv1 -level 3 -pix_fmt gray16le -threads 4 -f matroska "$e/.depth_$c.mkv.part" \
+      -map 0:v -vf "format=gray16le,lut=y='clip(val*32.7,0,65535)',format=yuv420p" -c:v libx264 -crf 20 -threads 4 -f mp4 "$e/.view_$c.mp4.part" \
+    && mv -f "$e/.depth_$c.mkv.part" "$out" && mv -f "$e/.view_$c.mp4.part" "$view" \
+    && echo "$out: $(ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=nb_read_frames,width,height,pix_fmt -of csv=p=0 "$out") (width,height,format,frames), $(du -h "$out" | cut -f1)" \
+    || { rm -f "$e/.depth_$c.mkv.part" "$e/.view_$c.mp4.part"; echo "$out: FAILED"; return 1; }
+}
+export -f one depth
+ls episode_[0-9][0-9][0-9][0-9]/cam_*.mjpeg episode_[0-9][0-9][0-9][0-9]/cam_*.pngs > /dev/null 2>&1 || { echo "no camera recordings in $PWD"; exit 0; }
+rc=0
+printf '%s\0' episode_[0-9][0-9][0-9][0-9]/cam_*.mjpeg | xargs -0 -n 1 -P 4 bash -c 'one "$1"' _ || rc=1
+if ls episode_[0-9][0-9][0-9][0-9]/cam_*.pngs > /dev/null 2>&1; then
+  printf '%s\0' episode_[0-9][0-9][0-9][0-9]/cam_*.pngs | xargs -0 -n 1 -P 4 bash -c 'depth "$1"' _ || rc=1
+  # the lens of the depth picture, from the program that read the camera (it keeps it after the camera is let go)
+  [ -s rs_depth_camera.json ] || python3 -c 'import json, sys, urllib.request
+i = json.load(urllib.request.urlopen("http://127.0.0.1:28098/stats", timeout=3))["rs_depth"]["info"]
+json.dump(i, open("rs_depth_camera.json", "w"), indent=1)' 2> /dev/null || echo "rs_depth_camera.json (the depth picture's lens data) was not written: scripts/lab_rgbd.py on port 28098 does not answer"
+fi
+exit $rc
 LAB
 echo "videos made on the lab host in $((SECONDS - t0)) s"; t1=$SECONDS
-mkdir -p "$DEST" && rsync -a -z --partial --exclude='cam_*.mjpeg' --exclude='.view_*.part' -e "$RSH" "$LAB_HOST:$LAB_DIR/episodes/$N" "$DEST/" \
+mkdir -p "$DEST" && rsync -a -z --partial --exclude='cam_*.mjpeg' --exclude='cam_*.pngs' --exclude='.view_*.part' --exclude='.depth_*.part' -e "$RSH" "$LAB_HOST:$LAB_DIR/episodes/$N" "$DEST/" \
   || { echo "copying the session failed"; exit 2; }
 echo "copied to this PC in $((SECONDS - t1)) s (without the raw camera recordings): $(du -sh "$DEST/$N" | cut -f1)"
 # VIDEO_FAST (settings; e.g. 2): also a speeded-up copy of every view on THIS PC, view_<camera>_x2.mp4, for showing

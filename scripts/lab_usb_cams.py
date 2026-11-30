@@ -142,7 +142,7 @@ def make_handler(cams: dict[str, Camera]) -> type:
             p = self.path.split("?")[0]
             if p == "/stats":
                 body = json.dumps({k: {"clients": c.clients, "frames": c.frames, "starts": c.starts, "failures": c.failures,
-                                       "note": c.note} for k, c in cams.items()}).encode()  # fmt: skip
+                                       "note": c.note, **({"info": c.info} if getattr(c, "info", None) else {})} for k, c in cams.items()}).encode()  # fmt: skip
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
@@ -164,7 +164,8 @@ def make_handler(cams: dict[str, Camera]) -> type:
                                 break
                             continue
                         seq = new
-                        self.wfile.write(b"--f\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(jpeg) + jpeg + b"\r\n")
+                        kind = b"png" if jpeg[:4] == b"\x89PNG" else b"jpeg"  # lab_rgbd.py's rs_depth
+                        self.wfile.write(b"--f\r\nContent-Type: image/%s\r\nContent-Length: %d\r\n\r\n" % (kind, len(jpeg)) + jpeg + b"\r\n")
                 except (BrokenPipeError, ConnectionResetError, OSError):
                     pass
                 finally:

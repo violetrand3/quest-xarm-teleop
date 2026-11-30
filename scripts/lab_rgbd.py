@@ -14,6 +14,8 @@ The colour and the depth sensor are opened together through librealsense, so in 
 comes from here too (lab_usb_cams.py's ffmpeg cannot hold the colour camera at the same time):
   GET /stream/rgbd       colour | distance, side by side
   GET /stream/rs_color   the colour picture alone (the overview on the PC's page; recorded with the demos)
+  GET /stream/rs_depth   the distance of every pixel of that colour picture, for recording with the demos: 16-bit
+                         PNG, millimetres, 0 = nothing measured; as the sensor measured it (no holes filled in)
   GET /stats             JSON counters
   --zed                  the ZED 2i instead, as a second such camera: GET /stream/rgbd2 (run on another port)
   --describe             print the lens data and the camera's tilt (for web/depth_camera.json) and exit
@@ -45,6 +47,26 @@ def encode_depth(z: Any, np: Any) -> Any:
 
 def decode_depth(grey: float) -> float:
     return NEAR + (grey - 24.0) / 231.0 * (FAR - NEAR)
+
+
+def depth_png(z16: Any, scale: float, size: tuple[int, int], cv2: Any, np: Any) -> bytes:
+    """The sensor's distances (its own units, `scale` metres each; 0 = none) -> a 16-bit PNG in millimetres of
+    `size` (width, height). Each pixel is the nearest measured one: distances are never blended."""
+    z = cv2.resize(z16, size, interpolation=cv2.INTER_NEAREST)
+    if abs(scale - 0.001) > 1e-9:
+        z = np.clip(np.rint(z.astype(np.float64) * scale * 1000.0), 0, 65535)
+    return cv2.imencode(".png", z.astype(np.uint16), [cv2.IMWRITE_PNG_COMPRESSION, 1])[1].tobytes()
+
+
+def depth_info(i: Any, size: tuple[int, int]) -> dict[str, Any]:
+    """The colour lens for a picture of `size`: what turns a pixel of rs_depth (and of rs_color) into a point."""
+    k = size[0] / i.width
+    return {"width": size[0], "height": size[1], "fx": round(i.fx * k, 3), "fy": round(i.fy * k, 3), "cx": round(i.ppx * k, 3),
+            "cy": round(i.ppy * k, 3), "distortion": str(i.model).split(".")[-1], "coeffs": [round(float(c), 6) for c in i.coeffs],
+            "unit_m": 0.001, "none": 0,
+            "note": "rs_depth: 16-bit, millimetres along the lens axis (z), 0 = nothing measured; pixel for pixel the "
+                    "rs_color picture (the depth sensor's picture moved into the colour camera's); as measured, no filling. "
+                    "A pixel (u, v) with distance z is the point x = (u - cx) * z / fx, y = (v - cy) * z / fy, z; x right, y down, z forward."}  # fmt: skip
 
 
 class View:
@@ -179,7 +201,8 @@ class Source(threading.Thread):
         self.cv = threading.Condition()
         self.starts = self.failures = 0
         self.note = "not opened yet"
-        self.views = {"rgbd": View(self), "rs_color": View(self)}
+        self.views = {"rgbd": View(self), "rs_color": View(self), "rs_depth": View(self)}
+        self.views["rs_depth"].info = None  # the lens of the picture rs_depth serves, once the camera has been opened (in /stats)
         self.start()
 
     def wanted(self) -> bool:
@@ -202,7 +225,10 @@ class Source(threading.Thread):
                 cfg = rs.config()
                 cfg.enable_stream(rs.stream.color, w, h, rs.format.bgr8, self.fps)
                 cfg.enable_stream(rs.stream.depth, self.depth_size[0], self.depth_size[1], rs.format.z16, self.fps)
-                scale = pipe.start(cfg).get_device().first_depth_sensor().get_depth_scale()
+                prof = pipe.start(cfg)
+                scale = prof.get_device().first_depth_sensor().get_depth_scale()
+                small_size = (self.color_width, self.color_width * h // w)
+                self.views["rs_depth"].info = depth_info(prof.get_stream(rs.stream.color).as_video_stream_profile().get_intrinsics(), small_size)
                 align = rs.align(rs.stream.color)  # the distance of every COLOUR pixel
                 # Where the sensor measured nothing (beside every object: one of its two eyes cannot see there; shiny
                 # and black parts) the page would show a hole. Keep the last measurement of a point that flickers,
@@ -215,6 +241,7 @@ class Source(threading.Thread):
                     c, d = f.get_color_frame(), f.get_depth_frame()
                     if not c or not d:
                         continue
+                    raw = d  # as measured: what is recorded
                     if self.fill:
                         d = fill.process(steady.process(d))
                     color = np.asanyarray(c.get_data())
@@ -226,8 +253,10 @@ class Source(threading.Thread):
                         both = np.hstack([cv2.resize(color, half, interpolation=cv2.INTER_AREA), grey])
                         self.views["rgbd"].put(cv2.imencode(".jpg", both, [cv2.IMWRITE_JPEG_QUALITY, self.quality])[1].tobytes())
                     if self.views["rs_color"].wanted():
-                        small = cv2.resize(color, (self.color_width, self.color_width * h // w), interpolation=cv2.INTER_AREA)
+                        small = cv2.resize(color, small_size, interpolation=cv2.INTER_AREA)
                         self.views["rs_color"].put(cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes())
+                    if self.views["rs_depth"].wanted():
+                        self.views["rs_depth"].put(depth_png(np.asanyarray(raw.get_data()), scale, small_size, cv2, np))
                 self.note = "idle (nobody watching): the camera is free"
             except Exception as e:  # in use elsewhere, unplugged, a mode it does not have
                 self.failures += 1

@@ -81,6 +81,8 @@ def check(ep: Path) -> tuple:
     for idx in sorted(ep.glob("cam_*.frames.jsonl")):
         name = idx.name[4:-len(".frames.jsonl")]
         fr, video = rows(idx), ep / f"cam_{name}.mjpeg"
+        if not video.exists() and (ep / f"cam_{name}.pngs").exists():
+            video = ep / f"cam_{name}.pngs"  # a camera that sends PNG (rs_depth)
         size = video.stat().st_size
         if any(b["off"] != a["off"] + a["len"] for a, b in zip(fr, fr[1:])) or (fr and fr[-1]["off"] + fr[-1]["len"] != size):
             problems.append(f"camera {name}: index does not match the video file")
@@ -88,8 +90,8 @@ def check(ep: Path) -> tuple:
             for r in fr[:: max(1, len(fr) // 50)] + fr[-1:]:
                 f.seek(r["off"])
                 d = f.read(r["len"])
-                if d[:2] != b"\xff\xd8" or d[-2:] != b"\xff\xd9":
-                    problems.append(f"camera {name}: frame {r['i']} is not a whole JPEG")
+                if (d[:2] != b"\xff\xd8" or d[-2:] != b"\xff\xd9") and not (d[:4] == b"\x89PNG" and d[-8:-4] == b"IEND"):
+                    problems.append(f"camera {name}: frame {r['i']} is not a whole JPEG or PNG")
                     break
         gaps = [(b["t"] - a["t"]) / 1e6 for a, b in zip(fr, fr[1:])]
         span = (fr[-1]["t"] - fr[0]["t"]) / 1e9 if len(fr) > 1 else 0.0
