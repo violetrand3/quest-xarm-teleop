@@ -33,6 +33,14 @@ class PartsTests(unittest.TestCase):
         cmd = uc.ffmpeg_cmd("/dev/video0", "2560x720", 15, "yuyv422", 1280, 5, 30)
         self.assertIn("fps=15,scale=1280:-2", cmd)  # never more pictures than the camera gives
 
+    def test_fixed_camera_settings(self) -> None:
+        self.assertEqual(uc.parse_ctrl("right_wrist=exposure_auto_priority:0,focus_auto:0,focus_absolute:70"),
+                         ("right_wrist", [("exposure_auto_priority", 0), ("focus_auto", 0), ("focus_absolute", 70)]))  # in the order given
+        for bad in ("right_wrist=zoom:1", "right_wrist=focus_auto", "right_wrist=focus_auto:0;rm", "=focus_auto:0"):
+            with self.assertRaises(ValueError):
+                uc.parse_ctrl(bad)
+        self.assertIn("settings not applied", uc.set_ctrls("/dev/no_such_camera", [("focus_auto", 0)]))  # reported, never raised
+
     def test_pictures_are_cut_whole(self) -> None:
         a, b, c = PIC(b"one"), PIC(b"two"), PIC(b"three")
         pics, rest = uc.split_jpegs(a + b + c[:4])

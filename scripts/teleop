@@ -64,6 +64,11 @@ YAM_STARTS="scripts/yam_live.py"
 # 960x540 and the ZED's eyes 640x360). The camera view makes its own smaller pictures of them for the operator.
 YAM_USB_PORT=28097
 YAM_USB_CAMS=${YAM_USB_CAMS:-left_wrist=/dev/v4l/by-id/usb-EMEET_HD_Webcam_eMeet_C950_A240127000104785-video-index0,1280x720,30,mjpeg,1280 right_wrist=/dev/v4l/by-path/pci-0000:46:00.1-usb-0:2.4.1:1.0-video-index0,1280x720,30,mjpeg,1280 zed=/dev/v4l/by-id/usb-Technologies__Inc._ZED_2i_OV0001-video-index0,2560x720,15,yuyv422,2560 rs_color=/dev/v4l/by-id/usb-Intel_R__RealSense_TM__Depth_Camera_435i_Intel_R__RealSense_TM__Depth_Camera_435i_254343063952-video-index0,1280x720,15,yuyv422,1280}
+# Settings fixed on a camera every time it starts (name=setting:value,...; lab_usb_cams.py --ctrl). The right wrist's
+# C920: no automatic focus (it refocused whenever the wrist moved; 70 is sharp at the fingertips, about where a tube is
+# held, measured 2026-11-30) and a steady 30 pictures a second (it slowed down in a dim room). The left wrist's eMeet:
+# automatic exposure (it had been left on a fixed, dark one).
+YAM_CAM_CTRLS=${YAM_CAM_CTRLS-right_wrist=exposure_auto_priority:0,focus_auto:0,focus_absolute:70 left_wrist=exposure_auto:3}
 U=http://127.0.0.1:$YAM_USB_PORT/stream
 export YAM_CAM_URL=$U   # where the lab program takes the cameras it records (yam_session.sh)
 # The camera page. Without YAM_STEREO: the wrist views large, side by side on top, and sharper (640 px wide; the
@@ -310,6 +315,7 @@ PY
 ensure_usb_cams() {   # the YAM cameras' on-demand server on the lab host, with the cameras of YAM_USB_CAMS
   local want="--port $YAM_USB_PORT" c
   for c in $YAM_USB_CAMS; do want="$want --cam $c"; done
+  for c in $YAM_CAM_CTRLS; do want="$want --ctrl $c"; done
   [ "$CAM_FPS" = 15 ] || want="$want --out-fps $CAM_FPS"   # the webcams give 30; the server passes on at most this many
   lab "pgrep -af '[l]ab_usb_cams.py' | grep -qF -- '$want'" && return 0
   echo "starting the YAM cameras on the lab host (each is opened only while it is watched)"

@@ -49,12 +49,50 @@ def ffmpeg_cmd(dev: str, size: str, fps: int, fmt: str, out_width: int, quality:
             "-i", dev, "-vf", f"fps={min(fps, out_fps)},scale={out_width}:-2", "-q:v", str(quality), "-f", "mjpeg", "-"]  # fmt: skip
 
 
+# Camera settings that can be fixed at every start (--ctrl): their V4L2 numbers. A webcam forgets them when it loses
+# power, and its own automatic focus and frame rate disturb a camera on a moving wrist (2026-11-30: the right wrist's
+# C920 refocused all the time, and in a dim room slowed its pictures down to lengthen the exposure).
+CTRLS = {"exposure_auto": 0x9A0901, "exposure_absolute": 0x9A0902, "exposure_auto_priority": 0x9A0903,
+         "focus_absolute": 0x9A090A, "focus_auto": 0x9A090C}  # fmt: skip
+
+
+def parse_ctrl(item: str) -> tuple[str, list[tuple[str, int]]]:
+    """name=<setting>:<value>[,<setting>:<value>...], in the order they are to be set, e.g.
+    right_wrist=exposure_auto_priority:0,focus_auto:0,focus_absolute:70"""
+    m = re.fullmatch(r"([a-z0-9_]+)=((?:[a-z_]+:-?\d+)(?:,[a-z_]+:-?\d+)*)", item)
+    if not m or any(p.split(":")[0] not in CTRLS for p in m.group(2).split(",")):
+        raise ValueError(f"setting {item!r}: expected name=<setting>:<value>,... with settings from {sorted(CTRLS)}")
+    return m.group(1), [(p.split(":")[0], int(p.split(":")[1])) for p in m.group(2).split(",")]
+
+
+def set_ctrls(dev: str, ctrls: list[tuple[str, int]]) -> str:
+    """Sets them on the camera (VIDIOC_S_CTRL; ffmpeg may hold the camera meanwhile). Returns what did not work, or ''."""
+    import fcntl
+    import struct
+
+    bad = []
+    try:
+        fd = os.open(dev, os.O_RDWR)
+    except OSError as e:
+        return f"settings not applied: {e}"
+    try:
+        for name, value in ctrls:
+            try:
+                fcntl.ioctl(fd, 0xC008561C, struct.pack("Ii", CTRLS[name], value))
+            except OSError as e:
+                bad.append(f"{name}={value}: {e.strerror}")
+    finally:
+        os.close(fd)
+    return "; ".join(bad)
+
+
 class Camera(threading.Thread):
     """One camera: ffmpeg runs while the stream is watched; only the newest picture is kept."""
 
-    def __init__(self, name: str, cmd: list[str]):
+    def __init__(self, name: str, cmd: list[str], dev: str = "", ctrls: list[tuple[str, int]] | None = None):
         super().__init__(daemon=True)
         self.name_, self.cmd = name, cmd
+        self.dev, self.ctrls, self.ctrl_note = dev, ctrls or [], ""
         self.cv = threading.Condition()
         self.frame: bytes | None = None
         self.seq = 0
@@ -113,6 +151,10 @@ class Camera(threading.Thread):
                     if len(buf) > 16_000_000:
                         buf = b""
                     if pics:
+                        if not got and self.ctrls:  # the camera has just started: its fixed settings
+                            self.ctrl_note = set_ctrls(self.dev, self.ctrls)
+                            if self.ctrl_note:
+                                print(f"{self.name_}: {self.ctrl_note}", flush=True)
                         got += len(pics)
                         self.frames += len(pics)
                         self.note = "running"
@@ -193,6 +235,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--port", type=int, default=28097, help="loopback port (host is always 127.0.0.1)")
     ap.add_argument("--cam", action="append", default=[], help=parse_cam.__doc__)
+    ap.add_argument("--ctrl", action="append", default=[], help=parse_ctrl.__doc__)
     ap.add_argument("--out-width", type=int, default=960, help="width of the pictures served when a camera does not give its own")
     ap.add_argument("--out-fps", type=int, default=15, help="at most this many pictures a second per camera")
     ap.add_argument("--quality", type=int, default=5, help="ffmpeg's JPEG scale: 2 best, 31 worst")
@@ -200,13 +243,15 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     try:
         specs = [parse_cam(c) for c in args.cam]
+        ctrls = dict(parse_ctrl(c) for c in args.ctrl)
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     if not specs:
         print("error: no --cam given", file=sys.stderr)
         return 2
-    cams = {n: Camera(n, ffmpeg_cmd(dev, size, fps, fmt, w or args.out_width, args.quality, args.out_fps)) for n, dev, size, fps, fmt, w in specs}
+    cams = {n: Camera(n, ffmpeg_cmd(dev, size, fps, fmt, w or args.out_width, args.quality, args.out_fps), dev, ctrls.get(n))
+            for n, dev, size, fps, fmt, w in specs}  # fmt: skip
     srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(cams))
     srv.daemon_threads = True
     print(f"USB cameras (on demand) on 127.0.0.1:{args.port}: {list(cams)}, at most {args.out_fps} pictures a second each", flush=True)
