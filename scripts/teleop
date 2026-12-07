@@ -21,8 +21,9 @@
 #   scripts/teleop yam-record         yam-try recording demos (right thumb A starts / saves, B discards; the RealSense)
 #   scripts/teleop nero-setup         the NERO lab (docs/nero_teleop.md): make the Python environment on its PC (once)
 #   scripts/teleop nero-sync          install this checkout's programs on the NERO lab's PC (as sync)
-#   scripts/teleop nero-sim           both controllers drive the two SIMULATED NERO arms on the NERO lab's PC (no hardware);
-#                                     watch them at http://127.0.0.1:18767/
+#   scripts/teleop nero-cameras       the NERO lab's cameras on this PC's camera page (no arm moves)
+#   scripts/teleop nero-sim           both controllers drive the two SIMULATED NERO arms on the NERO lab's PC (no arm moves);
+#                                     the lab's cameras in the headset (the D415 as a 3D scene); the arms at http://127.0.0.1:18767/
 #
 # Settings: config/teleop_session.conf.  THE ARM MOVES in "record" and "try": they ask the go/no-go questions first
 # and save what you typed with the session. Ctrl-C during a session ends it cleanly.
@@ -31,12 +32,21 @@ P=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)   # this checkout, wherever
 . "$P/config/teleop_session.conf" || exit 2
 # The NERO lab (docs/nero_teleop.md) has its own PC and its own installed copy: every nero-* command runs against them,
 # with the YAM's session (scripts/ops/yam_session.sh) and live program (yam_live.py --robot nero).
+CAM_PY=python3; CAM_ENV=""   # the camera programs' Python on the lab host (the NERO's: its own environment) and their PATH
 case "${1:-}" in nero-*)
   [ -n "${NERO_LAB_HOST:-}" ] || { echo "STOP: set NERO_LAB_HOST in config/teleop_session.conf (the NERO lab's PC as ssh reaches it, e.g. user@its-address)" >&2; exit 2; }
   LAB_HOST=$NERO_LAB_HOST; LAB_DIR=${NERO_LAB_DIR:-nero-teleop}
   # ~ and $(...) are worked out on the NERO PC (these strings go into the commands sent there)
   export YAM_ROBOT=nero YAM_PYTHON=${NERO_PY:-"~/$LAB_DIR/.venv-nero/bin/python"} YAM_SPEED=${NERO_SPEED:-7.5} YAM_SCALE=${NERO_SCALE:-${YAM_SCALE:-0.667}}
-  export YAM_CELL=${NERO_CELL:-'~/shamir-teleop/build/cell/$(tr -d "[:space:]" < ~/shamir-teleop/build/tmp/stack-cell-shamir)'};;
+  export YAM_CELL=${NERO_CELL:-'~/shamir-teleop/build/cell/$(tr -d "[:space:]" < ~/shamir-teleop/build/tmp/stack-cell-shamir)'}
+  # The NERO lab's cameras: the two wrist units (AR0144 stereo USB cameras, both eyes side by side, 2560x720 MJPG; the
+  # camera view keeps the left eye) and the D415 behind the arms (colour and depth: the 3D scene in the headset, as
+  # YAM_STEREO=depth). Their programs run in the NERO environment there (OpenCV, pyrealsense2; ffmpeg).
+  YAM_USB_CAMS=${NERO_USB_CAMS:-left_wrist=/dev/v4l/by-path/pci-0000:09:00.0-usb-0:9:1.0-video-index0,2560x720,30,mjpeg,2560 right_wrist=/dev/v4l/by-path/pci-0000:09:00.0-usb-0:8:1.0-video-index0,2560x720,30,mjpeg,2560}
+  YAM_CAM_CTRLS=${NERO_CAM_CTRLS-}
+  YAM_STEREO=${NERO_STEREO-depth}
+  export YAM_HEADSET=${NERO_HEADSET:-web} YAM_DEPTH_CAMERA=depth_camera_nero.json
+  CAM_PY=$YAM_PYTHON; CAM_ENV="PATH=\$HOME/$LAB_DIR/.venv-nero/bin:\$PATH";;
 esac
 . "$P/scripts/ops/local_mode.sh"; local_ports   # at the lab host itself: no SSH, no tunnels
 SSHO=(-o BatchMode=yes -o ControlMaster=no -o ControlPath=none -o ConnectTimeout=10)
@@ -109,6 +119,7 @@ case "${YAM_STEREO:-}" in
        export YAM_CAM_URL=$G;;
   *) die "YAM_STEREO must be empty, zed, depth or depth2 (config/teleop_session.conf)";;
 esac
+[ "${YAM_ROBOT:-yam}" = nero ] && YAM_VIEW_ARGS="$YAM_VIEW_ARGS --left-half left_wrist,right_wrist"   # the NERO's wrist units give both eyes
 # The same views for the headset's own page (YAM_HEADSET=web): their names, and which are large.
 export YAM_WEB_VIEWS=$(echo "$YAM_VIEWS" | tr ',' '\n' | sed 's/=.*//' | paste -sd,)
 export YAM_WEB_BIG=$(echo "$YAM_VIEW_ARGS" | sed -n 's/.*--big \([a-z0-9_,]*\).*/\1/p')
@@ -337,21 +348,21 @@ ensure_usb_cams() {   # the YAM cameras' on-demand server on the lab host, with 
   lab "pgrep -af '[l]ab_usb_cams.py' | grep -qF -- '$want'" && return 0
   echo "starting the YAM cameras on the lab host (each is opened only while it is watched)"
   lab "pkill -f '[l]ab_usb_cams.py --port $YAM_USB_PORT '; sleep 0.5; true"   # its own call: the next one names the program, and pkill -f must not match its own shell
-  lab "cd ~/$LAB_DIR && mkdir -p logs && (nohup setsid python3 -u scripts/lab_usb_cams.py $want > logs/usb_cams_\$(date +%H%M%S).log 2>&1 < /dev/null &); sleep 1.5; ss -ltn | grep -q '127.0.0.1:$YAM_USB_PORT '" \
+  lab "cd ~/$LAB_DIR && mkdir -p logs && ($CAM_ENV nohup setsid $CAM_PY -u scripts/lab_usb_cams.py $want > logs/usb_cams_\$(date +%H%M%S).log 2>&1 < /dev/null &); sleep 1.5; ss -ltn | grep -q '127.0.0.1:$YAM_USB_PORT '" \
     || die "the YAM cameras did not start on the lab host"
 }
 ensure_rgbd() {   # YAM_STEREO=depth: the RealSense colour-and-depth server on the lab host (it too opens the camera only while watched)
   case "${YAM_STEREO:-}" in depth|depth2) ;; *) return 0;; esac
   if [ "$YAM_STEREO" = depth2 ] && ! lab "pgrep -af '[l]ab_rgbd.py' | grep -qF -- '--zed --port $YAM_ZED_PORT'"; then
     echo "starting the ZED's colour and depth on the lab host (opened only while it is watched)"
-    lab "cd ~/$LAB_DIR && mkdir -p logs && (nohup setsid python3 -u scripts/lab_rgbd.py --zed --port $YAM_ZED_PORT > logs/zed_rgbd_\$(date +%H%M%S).log 2>&1 < /dev/null &); sleep 2; ss -ltn | grep -q '127.0.0.1:$YAM_ZED_PORT '" \
+    lab "cd ~/$LAB_DIR && mkdir -p logs && ($CAM_ENV nohup setsid $CAM_PY -u scripts/lab_rgbd.py --zed --port $YAM_ZED_PORT > logs/zed_rgbd_\$(date +%H%M%S).log 2>&1 < /dev/null &); sleep 2; ss -ltn | grep -q '127.0.0.1:$YAM_ZED_PORT '" \
       || die "the ZED's colour and depth did not start on the lab host"
   fi
   local fps; fps=$([ "$CAM_FPS" = 15 ] || echo " --fps $CAM_FPS")   # the RealSense at 15 pictures a second, or at 30
   lab "pgrep -af '[l]ab_rgbd.py' | grep -F -- '--port $YAM_RGBD_PORT' | grep -v -- '--zed' | grep -q -- '--port $YAM_RGBD_PORT$fps --color-width 1280\$'" && return 0
   lab "pkill -f '[l]ab_rgbd.py --port $YAM_RGBD_PORT'; sleep 1; true"   # one runs at the other rate (its own call, as for the cameras above)
   echo "starting the RealSense colour and depth on the lab host (opened only while it is watched)"
-  lab "cd ~/$LAB_DIR && mkdir -p logs && (nohup setsid python3 -u scripts/lab_rgbd.py --port $YAM_RGBD_PORT$fps --color-width 1280 > logs/rgbd_\$(date +%H%M%S).log 2>&1 < /dev/null &); sleep 2; ss -ltn | grep -q '127.0.0.1:$YAM_RGBD_PORT '" \
+  lab "cd ~/$LAB_DIR && mkdir -p logs && ($CAM_ENV nohup setsid $CAM_PY -u scripts/lab_rgbd.py --port $YAM_RGBD_PORT$fps --color-width 1280 > logs/rgbd_\$(date +%H%M%S).log 2>&1 < /dev/null &); sleep 2; ss -ltn | grep -q '127.0.0.1:$YAM_RGBD_PORT '" \
     || die "the RealSense colour and depth did not start on the lab host"
 }
 ensure_cameras() {   # $1 = seconds the view must stay up, $2 = the views (default: CAMERAS, the xArm's), $3 = more relay options
@@ -366,7 +377,7 @@ ensure_cameras() {   # $1 = seconds the view must stay up, $2 = the views (defau
   if [ -z "$pid" ] || [ "$left" -lt "$need" ] || [ "$args" != "$want" ]; then
     echo "starting the camera view on the lab host (view-only)"
     [ -n "$pid" ] && lab "kill $pid 2>/dev/null; for i in 1 2 3 4 5 6 7 8 9 10; do ss -ltn | grep -q '127.0.0.1:$RELAY_PORT ' || break; sleep 0.3; done"
-    lab "cd ~/$LAB_DIR && (nohup setsid python3 -u scripts/lab_cam_relay.py $want > logs/relay_\$(date +%H%M%S).log 2>&1 < /dev/null &); sleep 2; ss -ltn | grep -q '127.0.0.1:$RELAY_PORT '" \
+    lab "cd ~/$LAB_DIR && mkdir -p logs && ($CAM_ENV nohup setsid $CAM_PY -u scripts/lab_cam_relay.py $want > logs/relay_\$(date +%H%M%S).log 2>&1 < /dev/null &); sleep 2; ss -ltn | grep -q '127.0.0.1:$RELAY_PORT '" \
       || die "the camera view did not start on the lab host"
     RELOAD=1
   fi
@@ -572,17 +583,33 @@ if ! $V/bin/python -m pip --version > /dev/null 2>&1; then
   $V/bin/python $V/get-pip.py -q
 fi
 $V/bin/python -m pip install -q --upgrade pip
-$V/bin/python -m pip install -q 'mujoco==3.17.0' mink quadprog viser numpy
-$V/bin/python -c 'import mujoco, mink, viser; print("NERO environment ready: mujoco", mujoco.__version__)'
+$V/bin/python -m pip install -q 'mujoco==3.17.0' mink quadprog viser numpy opencv-python-headless pyrealsense2
+# the wrist cameras' server reads them with ffmpeg: the system's, else the one imageio-ffmpeg brings (linked into the
+# environment's bin, which the camera programs have first on their PATH)
+if ! command -v ffmpeg > /dev/null 2>&1 && [ ! -x $V/bin/ffmpeg ]; then
+  echo "no ffmpeg on this PC: using imageio-ffmpeg's"
+  $V/bin/python -m pip install -q imageio-ffmpeg
+  ln -sf "$($V/bin/python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" $V/bin/ffmpeg
+fi
+$V/bin/python -c 'import mujoco, mink, viser, cv2, pyrealsense2; print("NERO environment ready: mujoco", mujoco.__version__, "| OpenCV", cv2.__version__, "| RealSense cameras seen:", len(pyrealsense2.context().query_devices()))'
+PATH=$PWD/$V/bin:$PATH ffmpeg -hide_banner -devices 2>/dev/null | grep -q v4l2 && echo "ffmpeg reads V4L2 cameras: yes" || echo "WARNING: this ffmpeg cannot read V4L2 cameras (the wrist cameras need it)"
 SETUP
     ;;
-  nero-sim)   # simulation only: no arm moves (the NERO PC computes, its arms and cameras are not touched)
+  nero-cameras)   # the NERO lab's cameras on this PC's camera page (no arm moves); each is opened only while watched
+    LAB_STARTS=$YAM_STARTS; lab_check
+    lab "test -x $YAM_PYTHON" || die "no NERO environment on $LAB_HOST ($YAM_PYTHON): scripts/teleop nero-setup first"
+    rig_status; RELOAD=0; ensure_usb_cams; ensure_rgbd; ensure_cameras 3600 "$YAM_VIEWS" "$YAM_VIEW_ARGS"
+    echo "Camera view: $URL$([ "$RELOAD" = 1 ] && echo '   (restarted: reload the page)')";;
+  nero-sim)   # simulated arms: no arm moves; the lab's cameras are shown (YAM_HEADSET=web: in the headset, the D415 as a 3D scene)
     LAB_STARTS=$YAM_STARTS; lab_check; yam_free
     lab "test -x $YAM_PYTHON" || die "no NERO environment on $LAB_HOST ($YAM_PYTHON): scripts/teleop nero-setup first"
     lab "test -f $YAM_CELL/scene.xml" || die "RoboCore's compiled cell of the lab is not where NERO_CELL says ($YAM_CELL) on $LAB_HOST"
     ps -eo args | grep -q '[b]ash .*teleop_live_session\|[b]ash .*yam_session' && die "another session is running on this PC; end it first"
     [ "$(adb devices | tr -d '\r' | awk 'NR>1 && $2=="device"' | wc -l)" = 1 ] || die "need exactly one headset on USB (adb devices)"
+    if [ "${NERO_CAMERAS:-1}" = 1 ]; then
+      rig_status; RELOAD=0; ensure_usb_cams; ensure_rgbd; ensure_cameras 21600 "$YAM_VIEWS" "$YAM_VIEW_ARGS"; echo "Camera view: $URL$([ "$RELOAD" = 1 ] && echo '   (restarted: reload the page)')"
+    fi
     n=nerosim_$(date +%Y%m%d-%H%M%S); echo "$n" > "$R/current_yam_session"
     exec "$BASH" "$P/scripts/ops/yam_session.sh" "$n";;
-  *) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 1;;
+  *) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 1;;
 esac

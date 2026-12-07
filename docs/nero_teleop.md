@@ -5,7 +5,7 @@ way: the left hand drives the left arm, the right hand the right arm; hold the s
 closes the gripper. It is the YAM's teleop (`yam_teleop`, `yam_control`, `yam_limits`, the session, the recorder),
 unchanged except that the arms have 7 joints; only the arm layer and the setup are the NERO's own.
 
-**Status (2026-12-07): simulation only.** Step 1 of 3:
+**Status (2026-12-07): step 1 done (simulation, tried in the headset); step 2 (the cameras) written.** The plan:
 
 1. simulated NERO arms, run on the NERO lab's PC (its arms and cameras are not touched): the feel in the headset;
 2. the lab's cameras in the headset (the D415's depth scene and the wrist cameras, as `YAM_STEREO=depth`), no arm motion;
@@ -15,10 +15,35 @@ unchanged except that the arms have 7 joints; only the arm layer and the setup a
 
 ```
 scripts/teleop nero-sync     # install this checkout on the NERO PC (committed and pushed, as sync)
-scripts/teleop nero-setup    # once: the Python environment there (.venv-nero: MuJoCo as RoboCore's, mink, viser)
-scripts/teleop nero-sim      # simulated arms on the NERO PC: nothing moves. Watch them at http://127.0.0.1:18767/
+scripts/teleop nero-setup    # once: the Python environment there (.venv-nero: MuJoCo as RoboCore's, mink, viser,
+                             # OpenCV, pyrealsense2; imageio-ffmpeg's ffmpeg where the PC has none)
+scripts/teleop nero-cameras  # the lab's cameras on this PC's camera page, http://127.0.0.1:18091/ (no arm moves)
+scripts/teleop nero-sim      # simulated arms on the NERO PC: no arm moves. The lab's cameras in the headset (the D415
+                             # as a 3D scene, the wrist cameras above); the simulated arms at http://127.0.0.1:18767/
 scripts/teleop stop          # from a second terminal: ends the session
 ```
+
+## The cameras (step 2)
+
+As the YAM's `YAM_HEADSET=web` with `YAM_STEREO=depth` (docs/yam_teleop.md, "A 3D scene"): the headset's browser shows
+the D415's colour picture as a surface shaped by its depth, life size, your head where the camera is (0.82 m above
+the desk, 0.2 m behind the arm bases, in the middle, looking at the work area 29.5 deg down), and the two wrist
+cameras above. The programs are the YAM's, run in the NERO environment on the lab PC:
+
+- `lab_usb_cams.py`: the wrist units (Waveshare AR0144 stereo, both eyes side by side in one 2560x720 MJPG picture;
+  the camera view keeps the left eye) as `left_wrist` (RoboCore's wrist_l) and `right_wrist` (wrist_r);
+- `lab_rgbd.py`: the D415's colour and depth (it works with any RealSense; the D415 has no accelerometer, so
+  `--describe` prints its lens only);
+- `lab_cam_relay.py`: the camera view the headset page and this PC's page read.
+
+The D415's lens and tilt are `scripts/web/depth_camera_nero.json` (`YAM_DEPTH_CAMERA` names it): the tilt from
+RoboCore's mount of the ext camera (calib/mount/ext/v8.json), the lens to be measured with `lab_rgbd.py --describe`
+(until then the D415's typical 1280x720 lens). Settings: `NERO_HEADSET` (web; app = the cameras on this PC only),
+`NERO_STEREO` (depth; empty = the D415's flat picture), `NERO_CAMERAS=0` (a simulation without the cameras),
+`NERO_USB_CAMS` (the wrist cameras' devices).
+
+The cameras can be used by one program at a time: RoboCore's stack and its camera helper (uvc_stereo.py, rscam) must
+be stopped first (`tele.sh stop` on the lab PC, after `park`).
 
 Settings in `config/teleop_session.conf`: `NERO_LAB_HOST` (the PC as ssh reaches it from yours; required),
 `NERO_LAB_DIR`, `NERO_SPEED`, `NERO_SCALE`, and optionally `NERO_CELL`, `NERO_PY`, `NERO_SETUP_PY`. The headset

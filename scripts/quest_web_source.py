@@ -104,7 +104,9 @@ class WebAcquisition:
         self.stereo = stereo or []  # views whose picture holds both eyes side by side (shown in 3D)
         # views whose picture holds colour | distance side by side (scripts/lab_rgbd.py), shown as a 3D scene, with
         # the camera's lens and tilt (web/depth_camera.json: `lab_rgbd.py --describe` on the lab host prints them)
-        self.depth = dict(json.loads((page.parent / "depth_camera.json").read_text()), views=depth) if depth else None
+        # (YAM_DEPTH_CAMERA names another such file: the NERO lab's D415, web/depth_camera_nero.json)
+        depth_file = page.parent / os.path.basename(os.environ.get("YAM_DEPTH_CAMERA") or "depth_camera.json")
+        self.depth = dict(json.loads(depth_file.read_text()), views=depth) if depth else None
         # a second such camera (the ZED 2i, view rgbd2; YAM_STEREO=depth2): its lens, and where it stands as seen from
         # the first (web/depth_camera2.json: to_main turns a point in its axes into the first camera's, column by column)
         if self.depth and "rgbd2" in self.depth["views"]:

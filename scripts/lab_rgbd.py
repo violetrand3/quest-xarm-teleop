@@ -285,7 +285,11 @@ def describe(size: tuple[int, int], fps: int) -> dict[str, Any]:
                     out.update(focal=round(i.fx / i.width, 4), cx=round(i.ppx / i.width, 4), cy=round(i.ppy / i.height, 4))
     pipe, cfg = rs.pipeline(), rs.config()
     cfg.enable_stream(rs.stream.accel)
-    pipe.start(cfg)
+    try:
+        pipe.start(cfg)
+    except RuntimeError as e:  # a camera without one (the D415): the lens only; its tilt comes from elsewhere
+        out["tilt"] = f"not measured: the camera has no accelerometer ({str(e)[:80]})"
+        return out
     a, n, t0 = [0.0, 0.0, 0.0], 0, time.monotonic()
     try:
         while n < 100 and time.monotonic() - t0 < 10:
