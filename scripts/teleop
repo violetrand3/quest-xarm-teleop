@@ -54,7 +54,11 @@ case "$NERO" in 1)
   YAM_STEREO=${NERO_STEREO-depth}
   export YAM_HEADSET=${NERO_HEADSET:-web} YAM_DEPTH_CAMERA=depth_camera_nero.json
   CAM_PY=$YAM_PYTHON; CAM_ENV="PATH=\$HOME/$LAB_DIR/.venv-nero/bin:\$PATH"
-  RGBD_EXTRA=${NERO_RGBD_ARGS- --power-line 50 --wb 6500}   # the lab's lights on 50 Hz mains (else bands across the picture); RoboCore's white balance (real.json)
+  # The D415: automatic exposure, its anti-flicker off (on, it kept the exposure at 10 ms or more: washed out), RoboCore's
+  # white balance (real.json). Measured 2026-12-07: a light in its view flickers at 100 Hz, which a short exposure
+  # shows as bands rolling down the picture; a fixed 10 ms removes them (--exposure-ms 10) but washes the picture out
+  # at any gain in the lab's light. Use it where the light is dimmer (or with a grey filter on the lens).
+  RGBD_EXTRA=${NERO_RGBD_ARGS- --power-line off --wb 6500}
   ;;
 esac
 . "$P/scripts/ops/local_mode.sh"; local_ports   # at the lab host itself: no SSH, no tunnels
