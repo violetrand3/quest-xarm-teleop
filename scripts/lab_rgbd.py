@@ -193,9 +193,10 @@ class Source(threading.Thread):
     """The camera: open while any view is watched."""
 
     def __init__(self, size: tuple[int, int], depth_size: tuple[int, int], fps: int, out_width: int, color_width: int, quality: int,
-                 fill: bool = True):  # fmt: skip
+                 fill: bool = True, power_line: int = 0, wb: float = 0.0):  # fmt: skip
         super().__init__(daemon=True)
         self.fill = fill
+        self.power_line, self.wb = power_line, wb  # the colour sensor's mains frequency (Hz, 0: the camera's own) and white balance (K, 0: automatic)
         self.size, self.depth_size, self.fps = size, depth_size, fps
         self.out_width, self.color_width, self.quality = out_width, color_width, quality
         self.cv = threading.Condition()
@@ -208,6 +209,20 @@ class Source(threading.Thread):
     def wanted(self) -> bool:
         with self.cv:
             return any(v.wanted() for v in self.views.values())
+
+    def _colour_options(self, dev: Any, rs: Any) -> None:
+        """The lab's light and colour, set at every start (the camera forgets them). Under lights on 50 Hz mains a colour
+        sensor exposing for 60 Hz shows them as horizontal bands across the picture (the NERO lab's D415, 2026-12-07); a
+        fixed white balance keeps a white desk white (the lab's light is cooler than the D415's automatic guess)."""
+        try:
+            cs = dev.first_color_sensor()
+        except RuntimeError:
+            return
+        if self.power_line and cs.supports(rs.option.power_line_frequency):
+            cs.set_option(rs.option.power_line_frequency, {50: 1, 60: 2}[self.power_line])
+        if self.wb and cs.supports(rs.option.white_balance):
+            cs.set_option(rs.option.enable_auto_white_balance, 0)
+            cs.set_option(rs.option.white_balance, float(self.wb))
 
     def run(self) -> None:
         import cv2
@@ -227,6 +242,7 @@ class Source(threading.Thread):
                 cfg.enable_stream(rs.stream.depth, self.depth_size[0], self.depth_size[1], rs.format.z16, self.fps)
                 prof = pipe.start(cfg)
                 scale = prof.get_device().first_depth_sensor().get_depth_scale()
+                self._colour_options(prof.get_device(), rs)
                 small_size = (self.color_width, self.color_width * h // w)
                 self.views["rs_depth"].info = depth_info(prof.get_stream(rs.stream.color).as_video_stream_profile().get_intrinsics(), small_size)
                 align = rs.align(rs.stream.color)  # the distance of every COLOUR pixel
@@ -315,6 +331,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--color-width", type=int, default=960, help="width of the colour picture alone")
     ap.add_argument("--quality", type=int, default=90, help="JPEG quality of the colour | distance picture")
     ap.add_argument("--no-fill", action="store_true", help="leave the places with no measured distance empty (holes in the scene)")
+    ap.add_argument("--power-line", type=int, choices=(0, 50, 60), default=0, help="the lights' mains frequency, Hz (0: the camera's own setting)")
+    ap.add_argument("--wb", type=float, default=0.0, help="fixed white balance, K (0: automatic)")
     ap.add_argument("--zed", action="store_true", help="serve the ZED 2i instead: /stream/rgbd2 (its left eye | distance)")
     ap.add_argument("--describe", action="store_true", help="print the lens data and the tilt as JSON and exit")
     ap.add_argument("--duration", type=float, help="exit after this many seconds")
@@ -327,7 +345,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.zed:
         src: Any = ZedSource(args.fps, args.out_width, args.quality)
     else:
-        src = Source(size, dsize, args.fps, args.out_width, args.color_width, args.quality, not args.no_fill)  # type: ignore[arg-type]
+        src = Source(size, dsize, args.fps, args.out_width, args.color_width, args.quality, not args.no_fill, args.power_line, args.wb)  # type: ignore[arg-type]
     srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(src.views))  # type: ignore[arg-type]
     srv.daemon_threads = True
     print(f"{'ZED' if args.zed else 'RealSense'} colour and depth (on demand) on 127.0.0.1:{args.port}: {list(src.views)}", flush=True)

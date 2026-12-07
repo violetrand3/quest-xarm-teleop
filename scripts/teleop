@@ -35,7 +35,7 @@ P=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)   # this checkout, wherever
 . "$P/config/teleop_session.conf" || exit 2
 # The NERO lab (docs/nero_teleop.md) has its own PC and its own installed copy: every nero-* command runs against them,
 # with the YAM's session (scripts/ops/yam_session.sh) and live program (yam_live.py --robot nero).
-CAM_PY=python3; CAM_ENV=""   # the camera programs' Python on the lab host (the NERO's: its own environment) and their PATH
+CAM_PY=python3; CAM_ENV=""; RGBD_EXTRA=""   # the camera programs' Python on the lab host (the NERO's: its own environment) and their PATH
 NERO=0; case "${1:-}" in nero-*) NERO=1;; stop) case "$(cat "$P/run/current_yam_session" 2>/dev/null)" in nero*) NERO=1;; esac;; esac   # stop: a NERO session's on the NERO PC
 case "$NERO" in 1)
   [ -n "${NERO_LAB_HOST:-}" ] || { echo "STOP: set NERO_LAB_HOST in config/teleop_session.conf (the NERO lab's PC as ssh reaches it, e.g. user@its-address)" >&2; exit 2; }
@@ -50,7 +50,9 @@ case "$NERO" in 1)
   YAM_CAM_CTRLS=${NERO_CAM_CTRLS-}
   YAM_STEREO=${NERO_STEREO-depth}
   export YAM_HEADSET=${NERO_HEADSET:-web} YAM_DEPTH_CAMERA=depth_camera_nero.json
-  CAM_PY=$YAM_PYTHON; CAM_ENV="PATH=\$HOME/$LAB_DIR/.venv-nero/bin:\$PATH";;
+  CAM_PY=$YAM_PYTHON; CAM_ENV="PATH=\$HOME/$LAB_DIR/.venv-nero/bin:\$PATH"
+  RGBD_EXTRA=${NERO_RGBD_ARGS- --power-line 50 --wb 6500}   # the lab's lights on 50 Hz mains (else bands across the picture); RoboCore's white balance (real.json)
+  ;;
 esac
 . "$P/scripts/ops/local_mode.sh"; local_ports   # at the lab host itself: no SSH, no tunnels
 SSHO=(-o BatchMode=yes -o ControlMaster=no -o ControlPath=none -o ConnectTimeout=10)
@@ -363,10 +365,10 @@ ensure_rgbd() {   # YAM_STEREO=depth: the RealSense colour-and-depth server on t
       || die "the ZED's colour and depth did not start on the lab host"
   fi
   local fps; fps=$([ "$CAM_FPS" = 15 ] || echo " --fps $CAM_FPS")   # the RealSense at 15 pictures a second, or at 30
-  lab "pgrep -af '[l]ab_rgbd.py' | grep -F -- '--port $YAM_RGBD_PORT' | grep -v -- '--zed' | grep -q -- '--port $YAM_RGBD_PORT$fps --color-width 1280\$'" && return 0
+  lab "pgrep -af '[l]ab_rgbd.py' | grep -F -- '--port $YAM_RGBD_PORT' | grep -v -- '--zed' | grep -q -- '--port $YAM_RGBD_PORT$fps --color-width 1280$RGBD_EXTRA\$'" && return 0
   lab "pkill -f '[l]ab_rgbd.py --port $YAM_RGBD_PORT'; sleep 1; true"   # one runs at the other rate (its own call, as for the cameras above)
   echo "starting the RealSense colour and depth on the lab host (opened only while it is watched)"
-  lab "cd ~/$LAB_DIR && mkdir -p logs && ($CAM_ENV nohup setsid $CAM_PY -u scripts/lab_rgbd.py --port $YAM_RGBD_PORT$fps --color-width 1280 > logs/rgbd_\$(date +%H%M%S).log 2>&1 < /dev/null &); sleep 2; ss -ltn | grep -q '127.0.0.1:$YAM_RGBD_PORT '" \
+  lab "cd ~/$LAB_DIR && mkdir -p logs && ($CAM_ENV nohup setsid $CAM_PY -u scripts/lab_rgbd.py --port $YAM_RGBD_PORT$fps --color-width 1280$RGBD_EXTRA > logs/rgbd_\$(date +%H%M%S).log 2>&1 < /dev/null &); sleep 2; ss -ltn | grep -q '127.0.0.1:$YAM_RGBD_PORT '" \
     || die "the RealSense colour and depth did not start on the lab host"
 }
 ensure_cameras() {   # $1 = seconds the view must stay up, $2 = the views (default: CAMERAS, the xArm's), $3 = more relay options
