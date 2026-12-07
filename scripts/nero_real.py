@@ -124,17 +124,25 @@ def other_clients() -> list[str]:
 
 BRINGUP_SPEED = 0.35  # rad/s per joint, bringing an arm to ready at the start (tele.sh goto's speed with the helper's default cap)
 AT_READY = math.radians(1.0)  # an arm this close to ready on every joint is there (as tele.sh goto)
+# The walk to ready never runs further than this ahead of the measured joints, and starts this long after an arm was
+# switched on: on 2026-12-07 a left arm just switched on followed nothing for about 0.7 s, the walk ran on, every joint
+# was 14.6 deg behind and the helper (14.3) stopped it (it then went on to its last command and held there)
+BRINGUP_LEAD = 0.10  # rad
+SETTLE_S = 1.0
+STILL_S = 3.0  # s: an arm whose joints have not moved 0.5 deg in this long while its goal leads is not following
 
 
-def bring_up(sock: str, ready: Sequence[float], names: Sequence[str] = ("left", "right"), speed: float = BRINGUP_SPEED,
-             log=print, timeout_s: float = 60.0) -> str:
+def bring_up(sock, ready: Sequence[float], names: Sequence[str] = ("left", "right"), speed: float = BRINGUP_SPEED,
+             log=print, timeout_s: float = 60.0, lead: float = BRINGUP_LEAD, settle_s: float = SETTLE_S) -> str:
     """The start of a real session (scripts/teleop nero-try/nero-record, after the operator's go): switch on each arm
     that is off, then bring the arms to `ready` one after the other, as `tele.sh on` and `tele.sh goto <arm> ready` do:
     every joint walks straight to its ready angle at `speed` (the helper's own goto walks the same way, each joint at its
     cap until it is there: the same path, slower than the helper's cap when that was raised for speed 15). The helper
-    keeps its fences, box and watchdogs. Returns why not, or '' when both arms are on, at ready and free of faults; on a
-    failure every arm is told to hold where it is."""
-    link = HelperLink(sock, timeout=8.0)  # switching on waits up to 5 s in the helper
+    keeps its fences, box and watchdogs. The walk waits for the arm: no joint's goal runs more than `lead` ahead of where
+    it is measured (the helper stops an arm 0.25 rad behind), and an arm just switched on is left `settle_s` first.
+    Returns why not, or '' when both arms are on, at ready and free of faults; on a failure every arm is told to hold
+    where it is. `sock`: the helper's socket path, or a connection (tests)."""
+    link = HelperLink(sock, timeout=8.0) if isinstance(sock, str) else sock  # switching on waits up to 5 s in the helper
 
     def hold_all() -> None:
         for n in names:
@@ -153,12 +161,16 @@ def bring_up(sock: str, ready: Sequence[float], names: Sequence[str] = ("left", 
                 return f"the {n} arm does not report (no CAN feedback): look at its power and cable"
             if a.get("fault"):
                 return f"the {n} arm has a fault ({a['fault']}): look at it, then tele.sh clear {n}"
+        switched_on = False
         for n in names:
             if arms[n].get("phase") != "running":
                 log(f"switching the {n} arm on ...")
                 r = link.ask({"op": "on", "role": n})
                 if r.get("error"):
                     return f"switching the {n} arm on: {r['error']}"
+                switched_on = True
+        if switched_on:
+            time.sleep(settle_s)
         target = [float(v) for v in ready]
         for n in names:
             st = link.ask({"op": "state", "role": n})
@@ -168,12 +180,17 @@ def bring_up(sock: str, ready: Sequence[float], names: Sequence[str] = ("left", 
                 log(f"the {n} arm is at ready")
                 continue
             log(f"bringing the {n} arm to ready ({math.degrees(far):.0f} deg on its furthest joint, {math.degrees(speed):.0f} deg/s) ...")
-            t0 = last = time.monotonic()
+            t0 = last = said = time.monotonic()
+            start_q, moved = list(st["q"]), 0.0
             while True:
                 time.sleep(0.05)
                 now = time.monotonic()
                 step, last = speed * (now - last), now
-                goal = [g + min(max(t - g, -step), step) for g, t in zip(goal, target)]
+                meas = st["q"]
+                # toward ready at `speed`, never more than `lead` ahead of the measured joint (a goal already further
+                # stays where it is, never goes further)
+                goal = [min(max(g + min(max(t - g, -step), step), min(m - lead, g)), max(m + lead, g))
+                        for g, t, m in zip(goal, target, meas)]
                 r = link.ask({"op": "goto", "role": n, "q": goal})
                 if r.get("error"):
                     hold_all()
@@ -186,6 +203,15 @@ def bring_up(sock: str, ready: Sequence[float], names: Sequence[str] = ("left", 
                 if off < AT_READY:
                     log(f"the {n} arm is at ready")
                     break
+                moved = max(moved, max(abs(q - q0) for q, q0 in zip(st["q"], start_q)))
+                behind = max(abs(g - q) for g, q in zip(goal, st["q"]))
+                if now - said >= 1.0:
+                    said = now
+                    log(f"  {n}: {math.degrees(off):.0f} deg to go, {math.degrees(behind):.1f} deg behind its goal")
+                if moved < math.radians(0.5) and now - t0 > STILL_S:
+                    hold_all()
+                    return (f"the {n} arm does not follow its commands (it moved {math.degrees(moved):.1f} deg in {STILL_S:g} s): "
+                            f"it holds where it is; look at it")
                 if now - t0 > timeout_s:
                     hold_all()
                     return f"the {n} arm is not at ready after {timeout_s:g} s ({math.degrees(off):.0f} deg off): it holds there"

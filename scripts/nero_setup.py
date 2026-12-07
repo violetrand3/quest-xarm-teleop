@@ -39,12 +39,12 @@ READY = [math.radians(v) for v in (0.9, 24.6, -1.3, 87.1, -8.3, -21.2, 66.6)]
 # clearance m). The real arms' helper (RoboCore's nero_side.py) walks every joint at no more than 0.35 rad/s
 # (NERO_VMAX, 20 deg/s) as the lab starts it: above that a command only runs ahead of the arm, so the levels 5 and 7.5
 # keep the joint speed at 0.35. Faster levels need the helper started with a higher NERO_VMAX (below).
-SPEEDS = {5: (0.05, 15.0, 0.35, 1.0, 0.01), 7.5: (0.075, 22.5, 0.35, 1.0, 0.01),
+SPEEDS = {5: (0.05, 15.0, 0.35, 1.0, 0.01), 7.5: (0.075, 22.5, 0.35, 1.0, 0.01), 10: (0.10, 30.0, 0.50, 1.5, 0.012),
           15: (0.15, 45.0, 0.70, 2.0, 0.015), 30: (0.30, 90.0, 1.2, 3.0, 0.02)}  # fmt: skip
 # The real arms: 5 and 7.5 with the helper as the lab starts it; 15 needs the helper started with NERO_VMAX=0.7 (and the
 # controller's own speed raised, NERO_SPEED_PCT=50): nero_real refuses a level faster than the helper's cap. 30:
 # simulation only until 15 has been run on the arms.
-REAL_SPEEDS = (5, 7.5, 15)
+REAL_SPEEDS = (5, 7.5, 10, 15)  # 10 (asked for on 2026-12-07, between the two tried) and 15 need the helper started faster
 # rad: a joint is commanded at most this far ahead of where it is measured (yam_setup.Limits.joint_lead). From the
 # 2026-12-07 speed-15 session: the real joints follow like a 2 rad/s^2, 0.16 s system (0.35 deg rms over 50 s); on the
 # commands that tripped the helper (17.8 deg modelled, 16.7 recorded) this keeps the gap at 7.5 deg (the helper: 14.3)

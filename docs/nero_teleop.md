@@ -49,7 +49,10 @@ lab PC, read-only, that the helper runs, both arms report and are free of faults
 that is off and brings the arms to ready, the left one and then the right one, at 20 deg/s (nero_real.bring_up: what
 `tele.sh on` and `tele.sh goto <arm> ready` do, on the same path, slower than the faster helper's own goto); then the
 session runs as on the YAM. The path from the folded rest pose to ready keeps clear of the desk and the other arm in
-the lab's model (checked 2026-12-07; the only contact is the rest pose's own: the gripper resting on link 5). Recording: right thumb A starts a demo and saves it, B
+the lab's model (checked 2026-12-07; the only contact is the rest pose's own: the gripper resting on link 5). The walk waits
+for the arm: no joint's goal runs more than 0.10 rad ahead of where it is, an arm just switched on is left 1 s first,
+and an arm that does not follow at all is held after 3 s with a message (2026-12-07: the left arm, switched on at its
+rest pose, followed nothing for about 0.7 s; the first version of the walk ran on and the helper stopped the arm). Recording: right thumb A starts a demo and saves it, B
 discards it; the demos are in ~/nero-teleop/episodes/<session>/ on the lab PC (copied to this PC with the videos).
 
 - When the helper stops an arm, both arms stop here too (latched, its reason on the status line). Look at the arm;
@@ -132,6 +135,7 @@ shapes are RoboCore's; the desk is "the table" in every message, as on the YAM.
 |---|---|---|---|---|---|---|
 | 5 | 5 cm/s | 15 deg/s | 0.35 rad/s | 1.0/s | 1 cm | for the real arms |
 | 7.5 | 7.5 cm/s | 22 deg/s | 0.35 rad/s | 1.0/s | 1 cm | for the real arms; the default |
+| 10 | 10 cm/s | 30 deg/s | 0.50 rad/s | 1.5/s | 1.2 cm | real arms with the helper started faster (below); asked for 2026-12-07 |
 | 15 | 15 cm/s | 45 deg/s | 0.70 rad/s | 2.0/s | 1.5 cm | real arms with the helper started faster (below); simulation checks pass |
 | 30 | 30 cm/s | 90 deg/s | 1.2 rad/s | 3.0/s | 2 cm | simulation only, until 15 has been run on the arms |
 

@@ -204,7 +204,7 @@ TXT
 }
 yam_free() {   # one YAM program at a time on the lab host (yam_live.py also locks the real arms itself); a valid speed level
   if [ "${YAM_ROBOT:-yam}" = nero ]; then
-    case "${YAM_SPEED:-7.5}" in 5|7.5|15|30) ;; *) die "NERO_SPEED=${YAM_SPEED} in the settings is not a NERO speed level (5, 7.5, 15 or 30 cm/s)";; esac
+    case "${YAM_SPEED:-7.5}" in 5|7.5|10|15|30) ;; *) die "NERO_SPEED=${YAM_SPEED} in the settings is not a NERO speed level (5, 7.5, 10, 15 or 30 cm/s)";; esac
   else
     case "${YAM_SPEED:-7.5}" in 7.5|15|30|50) ;; *) die "YAM_SPEED=${YAM_SPEED} in the settings is not a speed level (7.5, 15, 30 or 50 cm/s)";; esac
   fi
@@ -622,14 +622,14 @@ SETUP
     echo "Camera view: $URL$([ "$RELOAD" = 1 ] && echo '   (restarted: reload the page)')";;
   nero-try|nero-record)   # THE REAL NERO ARMS MOVE (through the lab's arm helper, which keeps its own speed cap and watchdogs)
     LAB_STARTS=$YAM_STARTS; lab_check; yam_free
-    case "${YAM_SPEED:-7.5}" in 5|7.5|15) ;; *) die "NERO_SPEED=${YAM_SPEED}: the real NERO arms run at 5, 7.5 or 15 cm/s (15 with the helper started faster: docs/nero_teleop.md)";; esac
+    case "${YAM_SPEED:-7.5}" in 5|7.5|10|15) ;; *) die "NERO_SPEED=${YAM_SPEED}: the real NERO arms run at 5, 7.5, 10 or 15 cm/s (10 and 15 with the helper started faster: docs/nero_teleop.md)";; esac
     ps -eo args | grep -q '[b]ash .*teleop_live_session\|[b]ash .*yam_session' && die "another session is running on this PC; end it first"
     [ "$(adb devices | tr -d '\r' | awk 'NR>1 && $2=="device"' | wc -l)" = 1 ] || die "need exactly one headset on USB (adb devices)"
     lab "test -x $YAM_PYTHON" || die "no NERO environment on $LAB_HOST ($YAM_PYTHON): scripts/teleop nero-setup first"
     lab "test -f $YAM_CELL/scene.xml" || die "RoboCore's compiled cell of the lab is not where NERO_CELL says ($YAM_CELL) on $LAB_HOST"
     # read-only: the helper runs, both arms report and are free of faults (an arm that is off is switched on after the
     # operator's go, below), nothing else would command them
-    JS=$(case "${YAM_SPEED:-7.5}" in 15) echo 0.70;; *) echo 0.35;; esac)   # the level's joint speed (nero_setup.SPEEDS)
+    JS=$(case "${YAM_SPEED:-7.5}" in 15) echo 0.70;; 10) echo 0.50;; *) echo 0.35;; esac)   # the level's joint speed (nero_setup.SPEEDS)
     pre=$(ssh "${SSHO[@]}" "$LAB_HOST" "cd ~/$LAB_DIR && $YAM_PYTHON - ${NERO_HELPER_SOCK:-~/shamir-teleop/run/piper.sock} $JS" <<'PY'
 import sys
 sys.path.insert(0, "scripts")
@@ -660,7 +660,7 @@ PY
 $pre"
     echo
     [ "$1" = nero-record ] && echo && echo "Demos are recorded on the NERO PC (episodes/<session>/): right thumb A starts one and saves it, B discards it."
-    echo "THE NERO ARMS WILL MOVE: both arms, at speed level ${YAM_SPEED:-7.5} (the tool at most ${YAM_SPEED:-7.5} cm/s, every joint at most $([ "${YAM_SPEED:-7.5}" = 15 ] && echo 40 || echo 20) deg/s), hand scale ${YAM_SCALE:-0.667}, until Ctrl-C."
+    echo "THE NERO ARMS WILL MOVE: both arms, at speed level ${YAM_SPEED:-7.5} (the tool at most ${YAM_SPEED:-7.5} cm/s, every joint at most $(case "${YAM_SPEED:-7.5}" in 15) echo 40;; 10) echo 29;; *) echo 20;; esac) deg/s), hand scale ${YAM_SCALE:-0.667}, until Ctrl-C."
     if [ "${NERO_END:-park}" = park ]; then
       END_SAYS="Ending (Ctrl-C, scripts/teleop stop, a lost connection, a fault) brings both arms back to ready, then the lab's helper folds them into rest (10 deg/s) and switches them off, as tele.sh park does."
       AFTER="someone stays at the arms until the session says both are parked"
