@@ -38,7 +38,7 @@ cameras above. The programs are the YAM's, run in the NERO environment on the la
 
 The D415's lens and tilt are `scripts/web/depth_camera_nero.json` (`YAM_DEPTH_CAMERA` names it): the tilt from
 RoboCore's mount of the ext camera (calib/mount/ext/v8.json), the lens to be measured with `lab_rgbd.py --describe`
-(until then the D415's typical 1280x720 lens). Settings: `NERO_HEADSET` (web; app = the cameras on this PC only),
+(measured 2026-12-07: focal 0.7118, centre 0.4996, 0.5 at 1280x720). Settings: `NERO_HEADSET` (web; app = the cameras on this PC only),
 `NERO_STEREO` (depth; empty = the D415's flat picture), `NERO_CAMERAS=0` (a simulation without the cameras),
 `NERO_USB_CAMS` (the wrist cameras' devices).
 

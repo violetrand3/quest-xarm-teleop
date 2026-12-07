@@ -33,7 +33,8 @@ P=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)   # this checkout, wherever
 # The NERO lab (docs/nero_teleop.md) has its own PC and its own installed copy: every nero-* command runs against them,
 # with the YAM's session (scripts/ops/yam_session.sh) and live program (yam_live.py --robot nero).
 CAM_PY=python3; CAM_ENV=""   # the camera programs' Python on the lab host (the NERO's: its own environment) and their PATH
-case "${1:-}" in nero-*)
+NERO=0; case "${1:-}" in nero-*) NERO=1;; stop) case "$(cat "$P/run/current_yam_session" 2>/dev/null)" in nero*) NERO=1;; esac;; esac   # stop: a NERO session's on the NERO PC
+case "$NERO" in 1)
   [ -n "${NERO_LAB_HOST:-}" ] || { echo "STOP: set NERO_LAB_HOST in config/teleop_session.conf (the NERO lab's PC as ssh reaches it, e.g. user@its-address)" >&2; exit 2; }
   LAB_HOST=$NERO_LAB_HOST; LAB_DIR=${NERO_LAB_DIR:-nero-teleop}
   # ~ and $(...) are worked out on the NERO PC (these strings go into the commands sent there)
