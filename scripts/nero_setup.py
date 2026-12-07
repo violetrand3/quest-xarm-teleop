@@ -45,6 +45,10 @@ SPEEDS = {5: (0.05, 15.0, 0.35, 1.0, 0.01), 7.5: (0.075, 22.5, 0.35, 1.0, 0.01),
 # controller's own speed raised, NERO_SPEED_PCT=50): nero_real refuses a level faster than the helper's cap. 30:
 # simulation only until 15 has been run on the arms.
 REAL_SPEEDS = (5, 7.5, 15)
+# rad: a joint is commanded at most this far ahead of where it is measured (yam_setup.Limits.joint_lead). From the
+# 2026-12-07 speed-15 session: the real joints follow like a 2 rad/s^2, 0.16 s system (0.35 deg rms over 50 s); on the
+# commands that tripped the helper (17.8 deg modelled, 16.7 recorded) this keeps the gap at 7.5 deg (the helper: 14.3)
+JOINT_LEAD = 0.12
 HELPER_VMAX_DEFAULT = 0.35  # rad/s, the helper's NERO_VMAX when not set
 
 
@@ -59,4 +63,4 @@ def limits_at(speed_cm_s: float, base: Limits | None = None) -> Limits:
     # command) is the first to stop an arm, and says why. Not yet measured on the arms.
     return dataclasses.replace(base or Limits(), tool_speed=v, tool_rot_speed=math.radians(w), joint_speed=j, grip_speed=g,
                                clearance=c, tip_gap=0.01, tool_accel=v / RAMP_S, tool_rot_accel=math.radians(w) / RAMP_S,
-                               track_err=0.15, track_lag_s=0.5)  # fmt: skip
+                               track_err=0.15, track_lag_s=0.5, joint_lead=JOINT_LEAD)  # fmt: skip

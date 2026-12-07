@@ -41,6 +41,10 @@ class Limits:
     lag_rot: float = math.radians(20)
     joint_speed: float = 1.5  # rad/s per joint, after the IK
     joint_flip: float = 0.35  # rad in one step: the IK switched to another arm posture -> refused
+    joint_lead: float = 0.0  # rad a joint is commanded ahead of where it is measured, at most (0: no such limit). The
+    # NERO (2026-12-07, speed 15): near the edge of its reach the IK reversed joints 1 and 3 from -40 to +42 deg/s in
+    # 0.2 s; the real joint, about 2 rad/s^2, went on, fell 15 deg behind and the lab's helper stopped the arm (its
+    # watchdog: 14.3 deg). Kept within this of the measured joint, the command waits for the arm instead.
     joint_margin: float = 0.05  # rad kept from each joint's end stop
     wrist_give: float = 0.05  # orientation weight (position = 1) when the full pose is out of the wrist's reach: the
     # tool still goes where the hand goes and only its angle stops short (the wrist sat on an end stop 26% of the time

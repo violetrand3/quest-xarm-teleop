@@ -145,6 +145,10 @@ class BimanualControl:
             proposal[n][:self.N] = js.q
             reports[n] = ArmReport("following", proposal[n], ts.target, notes, e_pos)
 
+        if self.lim.joint_lead > 0:  # real arms that cannot follow every command at once (the NERO): wait for them
+            for n in self.arms:
+                if reports[n].state == "following":
+                    self._lead_limit(n, proposal[n], reports[n])
         self._keep_clear(proposal, reports)
         for n in self.arms:
             self.q[n] = list(reports[n].q)
@@ -339,6 +343,19 @@ class BimanualControl:
             self._recent[n].clear()
             self._recent[n].append(list(self.q[n][:self.N]))
         return f"fault cleared ({was.split(':')[0]})"
+
+    def _lead_limit(self, n: str, q: list, report: ArmReport) -> None:
+        """Every joint of this step's command within joint_lead of where the joint is measured (a command already further
+        than that stays where it was, never further). In the simulation the measured joints are the commands: no effect."""
+        meas, lead, held = self.pair.joints(n), self.lim.joint_lead, []
+        for i in range(self.N):
+            last = self.q[n][i]
+            lo, hi = min(meas[i] - lead, last), max(meas[i] + lead, last)
+            if not lo <= q[i] <= hi:
+                q[i] = min(max(q[i], lo), hi)
+                held.append(i + 1)
+        if held:
+            report.notes.append("waiting for joint " + ", ".join(map(str, held)) + " to catch up")
 
     def _check_tracking(self) -> None:
         for n in self.arms:

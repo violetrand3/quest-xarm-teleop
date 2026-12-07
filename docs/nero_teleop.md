@@ -141,6 +141,13 @@ NERO_SPEED_PCT (20%). Level 15 needs it started faster, after parking both arms 
 bring-up to ready keeps 20 deg/s, and `park` its own 10 deg/s). nero-try refuses a level whose joint speed is above the helper's cap (the
 arms would fall behind and stop). Go up one level at a time, small movements first, someone at the e-stop.
 
+The first session at 15 (2026-12-07) ended with the helper stopping the right arm: near the edge of its reach the IK
+reversed joints 1 and 3 from -40 to +42 deg/s within 0.2 s; the real joints (about 2 rad/s^2) went on, joint 3 fell
+14.6 deg behind and the helper's watchdog (14.3 deg) stopped it, holding. Since then no joint is commanded further
+than 0.12 rad (6.9 deg) ahead of where it is measured (`JOINT_LEAD`, nero_setup.py): the commands wait for the arm.
+On the recorded commands, with the arm's response fitted on the same session (0.35 deg rms), the gap stays at 7.5 deg
+instead of 17.8. Measured at 15 otherwise: the arms trail their commands by about 80-100 ms, at most 6-10 deg.
+
 ## Checks
 
 ```
