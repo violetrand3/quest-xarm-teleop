@@ -13,12 +13,14 @@
 # Usage: episodes_videos.sh <session name>
 set -u
 N=$1; P=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd); . "$P/config/teleop_session.conf" || exit 2; DEST=$P/data/episodes
+[ "${YAM_ROBOT:-yam}" = nero ] && { LAB_HOST=$NERO_LAB_HOST; LAB_DIR=${NERO_LAB_DIR:-nero-teleop}; }   # a NERO session: the NERO lab's PC
 SSHO="ssh -o BatchMode=yes -o ControlMaster=no -o ControlPath=none -o ConnectTimeout=10"
 . "$P/scripts/ops/local_mode.sh"; RSH=$SSHO; [ "$LOCAL" = 0 ] || RSH="$P/scripts/ops/local_rsh.sh"   # at the lab host itself: no SSH
 t0=$SECONDS; rc=0
 # shellcheck disable=SC2016
 $SSHO "$LAB_HOST" bash -s -- "$LAB_DIR" "$N" <<'LAB' || { echo "some videos were not made on the lab host (above)"; rc=1; }
 set -u
+[ -x ~/"$1"/.venv-nero/bin/ffmpeg ] && PATH=~/"$1"/.venv-nero/bin:$PATH   # the NERO PC has no ffmpeg of its own (nero-setup)
 cd ~/"$1/episodes/$2" || exit 2
 one() {   # <episode dir>/cam_<camera>.mjpeg -> <episode dir>/view_<camera>.mp4 (written aside, then renamed)
   f=$1; e=$(dirname "$f"); c=$(basename "$f" .mjpeg); c=${c#cam_}; out=$e/view_$c.mp4; tmp=$e/.view_$c.mp4.part

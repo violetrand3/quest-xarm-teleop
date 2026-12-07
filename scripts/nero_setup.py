@@ -49,5 +49,10 @@ def limits_at(speed_cm_s: float, base: Limits | None = None) -> Limits:
     if speed_cm_s not in SPEEDS:
         raise ValueError(f"speed {speed_cm_s:g} cm/s is not a NERO level; the levels are {', '.join(f'{s:g}' for s in SPEEDS)}")
     v, w, j, g, c = SPEEDS[speed_cm_s]
+    # Tracking (real arms): a joint further from this program's command than track_err plus track_lag_s of its recent
+    # speed stops both arms. The helper walks each joint to its target at 0.35 rad/s and the controller follows at 20%
+    # of its speed, so a moving NERO joint trails more than a YAM's; the helper's own watchdog (0.25 rad off ITS
+    # command) is the first to stop an arm, and says why. Not yet measured on the arms.
     return dataclasses.replace(base or Limits(), tool_speed=v, tool_rot_speed=math.radians(w), joint_speed=j, grip_speed=g,
-                               clearance=c, tip_gap=0.01, tool_accel=v / RAMP_S, tool_rot_accel=math.radians(w) / RAMP_S)  # fmt: skip
+                               clearance=c, tip_gap=0.01, tool_accel=v / RAMP_S, tool_rot_accel=math.radians(w) / RAMP_S,
+                               track_err=0.15, track_lag_s=0.5)  # fmt: skip

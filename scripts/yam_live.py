@@ -5,7 +5,9 @@ confirmation, and the bring-up's hardware file, see yam_real.py). Started by scr
 
 --robot nero: the same teleop on the Nine Scale lab's two AgileX NERO arms (7 joints each; docs/nero_teleop.md):
 nero_setup.py and nero_sim.py in place of yam_setup.py and yam_sim.py, the model from RoboCore's compiled cell of
-the lab (--cell). Started by scripts/teleop nero-sim. Simulation only so far.
+the lab (--cell). Started by scripts/teleop nero-sim / nero-try / nero-record. The real NERO arms (--arms real) are
+reached through the lab's arm helper (nero_real.py, --helper-sock): it switches nothing on or off, and when this
+program ends the arms hold where they are (the operator parks them with the lab's tele.sh).
 
 Runs in I2RT's environment (/home/dev/yam/i2rt/.venv/bin/python). Receives the Quest stream (protocol v2, the
 xArm teleop's sender, loopback only, through the operator's SSH tunnel), runs the bimanual teleop step (yam_teleop)
@@ -51,6 +53,7 @@ WORK = [0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0]  # simulation start: elbow bent, grip
 PORT, VIEW_PORT = 28766, 28767  # loopback on the lab host; not the xArm teleop's 28765, not 8765
 REAL_SPEED = 7.5  # cm/s, the real arms' default speed level (yam_setup.SPEEDS); the simulation's is 15
 ARMS_LOCK = Path("/tmp/yam_real_arms.lock")  # held while this program has the real arms open (any copy, any session)
+NERO_LOCK = Path("/tmp/nero_real_arms.lock")  # the same for the NERO arms
 
 
 def take_arms_lock(path: Path = ARMS_LOCK):
@@ -70,6 +73,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--robot", choices=("yam", "nero"), default="yam", help="which arms: the YAMs (default) or the NERO lab's")
     ap.add_argument("--cell", type=Path, help="with --robot nero: RoboCore's compiled cell of the lab (build/cell/<hash>, with its scene.xml)")
+    ap.add_argument("--helper-sock", default="~/shamir-teleop/run/piper.sock", help="with --robot nero --arms real: the lab's arm helper's socket")
     ap.add_argument("--arms", choices=("sim", "real"), default="sim")
     ap.add_argument("--moves-real-arms", action="store_true", help="with --arms real: the operator knows the arms will move")
     ap.add_argument("--human-confirmation", default="", help="with --arms real: what the operator typed at the go/no-go questions")
@@ -97,13 +101,14 @@ def main(argv: list[str] | None = None) -> int:
     nero = a.robot == "nero"
     arms_setup, speeds, limits_for = ARMS, SPEEDS, limits_at  # the YAM's, or the NERO's below
     if nero:
-        if real:
-            print("error: --robot nero runs the simulation only so far (--arms sim); nothing was opened", file=sys.stderr)
-            return 2
         if a.cell is None:
             print("error: --robot nero needs --cell (RoboCore's compiled cell of the lab, build/cell/<hash>)", file=sys.stderr)
             return 2
-        from nero_setup import ARMS as arms_setup, READY, SPEEDS as speeds, limits_at as limits_for
+        from nero_setup import ARMS as arms_setup, READY, REAL_SPEEDS, SPEEDS as speeds, limits_at as limits_for
+
+        if real and a.speed is not None and a.speed not in REAL_SPEEDS:
+            print(f"error: --speed {a.speed:g} is not a level for the real NERO arms ({', '.join(f'{s:g}' for s in REAL_SPEEDS)}); nothing was opened", file=sys.stderr)
+            return 2
     if not a.link_lost_exit_s:
         a.link_lost_exit_s = 10.0 if real else 60.0
     if not (0.1 <= a.scale <= 1.5 and -180 <= a.operator_yaw <= 180 and 100 <= a.input_fresh_ms <= 500 and a.duration >= 0
@@ -126,7 +131,21 @@ def main(argv: list[str] | None = None) -> int:
     lim = limits_for(speed)
     print(f"speed level {speed:g} cm/s: tool {lim.tool_speed:.3f} m/s, {math.degrees(lim.tool_rot_speed):.0f} deg/s, "
           f"joints {lim.joint_speed:g} rad/s, arms kept {lim.clearance * 100:.0f} cm apart; hand scale {a.scale:g}", flush=True)
-    if real:
+    if real and nero:
+        from nero_real import HelperError, RealNeroPair
+
+        arms_lock = take_arms_lock(NERO_LOCK)  # noqa: F841  held until this program ends
+        if arms_lock is None:
+            print(f"error: another program has the real NERO arms ({NERO_LOCK} is held, pid {NERO_LOCK.read_text().strip() or '?'}); nothing was engaged", file=sys.stderr)
+            return 2
+        try:
+            pair = RealNeroPair(arms_setup, lim, a.cell, a.helper_sock, log=lambda m: print(m, flush=True))
+        except (OSError, ValueError, HelperError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        grip_max = None
+        print(f"{banner}: both arms engaged through the lab's helper, holding where they are. Confirmation: {a.human_confirmation.strip()[:300]}", flush=True)
+    elif real:
         from yam_real import GRIP_REST_MAX, HARDWARE_FILE, GripperStartError, HardwareFileError, RealYamPair
 
         arms_lock = take_arms_lock()  # noqa: F841  held until this program ends
@@ -241,7 +260,13 @@ def main(argv: list[str] | None = None) -> int:
                     views = channel.hand_views()
                     if ack.is_set():
                         ack.clear()
-                        print("acknowledged: " + "; ".join(teleop.acknowledge()), flush=True)
+                        hf = pair.helper_faults() if real and nero else {}
+                        e = "" if hf or not (real and nero) else pair.engage_all()
+                        if hf or e:  # the NERO helper still stops an arm: the operator clears it on the lab PC first
+                            print("not acknowledged: " + (e or "; ".join(f"{n} arm: {w}" for n, w in hf.items())
+                                  + ". Look at the arm, then on the lab PC: tele.sh clear <arm> and tele.sh on <arm>; then Enter again"), flush=True)
+                        else:
+                            print("acknowledged: " + "; ".join(teleop.acknowledge()), flush=True)
                     reports = teleop.tick(views, now)
                     last.update(reports=reports, connected=views["right"].connected, steps=last["steps"] + 1)
                     if episodes is not None:
@@ -297,6 +322,16 @@ def main(argv: list[str] | None = None) -> int:
         t = (time.monotonic_ns() - start) / 1e9
         if last["connected"]:
             last_link = t
+        if phase[0] == "teleop" and real and nero and not control.fault:
+            try:  # the lab helper's own watchdogs stopped an arm: both arms stop here too, latched, with its reason
+                hf = pair.helper_faults()
+            except Exception as e:  # noqa: BLE001
+                hf = {"both": f"the arm helper does not answer ({type(e).__name__}: {e})"[:200]}
+            if hf:
+                control.fault = ("stopped by the lab's arm helper: " + "; ".join(f"{n} arm: {w}" for n, w in hf.items())
+                                 + ". Both arms hold. Look at the arm, then on the lab PC tele.sh clear <arm> and tele.sh on <arm>; Enter here continues")
+                for n in control.arms:
+                    control.engaged[n] = False
         if phase[0] == "teleop":
             why = ("stopped by the operator" if stops[0] else ended[0] or
                    ("time limit" if a.duration and t >= a.duration else
@@ -324,6 +359,12 @@ def main(argv: list[str] | None = None) -> int:
                 print("still lowering to rest" + ("; for an emergency use the e-stop" if real else ""), flush=True)
             if t - park_t0 > a.park_timeout_s:
                 phase[0] = "holding"
+        if phase[0] == "parked" and real and nero:
+            # the commands reached ready; the real arms must have too (an arm the helper stopped did not follow)
+            off = {n: max(abs(m - r) for m, r in zip(pair.joints(n)[:control.N], rest[n])) for n in pair.names}
+            if max(off.values()) > 0.05:
+                last["park"] = {n: (f"{math.degrees(d):.0f} deg from ready (measured)" if d > 0.05 else "at ready") for n, d in off.items()}
+                phase[0] = "holding"
         if phase[0] == "parked":
             print("Both arms are at rest.", flush=True)
             break
@@ -332,8 +373,9 @@ def main(argv: list[str] | None = None) -> int:
                 warned = -1
                 stops[0] = 1
                 print("COULD NOT LOWER BOTH ARMS TO REST: " + " | ".join(f"{n}: {s}" for n, s in last["park"].items())
-                      + (". They are held where they are. Stop again (Ctrl-C) to let them go: THEY WILL DROP." if real else ""), flush=True)  # fmt: skip
-            if not real or stops[0] > 1:
+                      + (". They are held where they are. Stop again (Ctrl-C) to let them go: THEY WILL DROP." if real and not nero else
+                         ". They hold where they are (the lab's helper keeps them on): park them with tele.sh." if real else ""), flush=True)  # fmt: skip
+            if not real or nero or stops[0] > 1:
                 break
     closing.set()
     for th in threads:

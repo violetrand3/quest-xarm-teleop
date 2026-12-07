@@ -5,7 +5,7 @@ way: the left hand drives the left arm, the right hand the right arm; hold the s
 closes the gripper. It is the YAM's teleop (`yam_teleop`, `yam_control`, `yam_limits`, the session, the recorder),
 unchanged except that the arms have 7 joints; only the arm layer and the setup are the NERO's own.
 
-**Status (2026-12-07): step 1 done (simulation, tried in the headset); step 2 (the cameras) written.** The plan:
+**Status (2026-12-07): steps 1 and 2 tried in the headset (the simulation; the cameras and the D415's 3D scene); step 3 (the real arms) written and tested against the lab helper's stand-in arms, not yet on the arms.** The plan:
 
 1. simulated NERO arms, run on the NERO lab's PC (its arms and cameras are not touched): the feel in the headset;
 2. the lab's cameras in the headset (the D415's depth scene and the wrist cameras, as `YAM_STEREO=depth`), no arm motion;
@@ -20,8 +20,41 @@ scripts/teleop nero-setup    # once: the Python environment there (.venv-nero: M
 scripts/teleop nero-cameras  # the lab's cameras on this PC's camera page, http://127.0.0.1:18091/ (no arm moves)
 scripts/teleop nero-sim      # simulated arms on the NERO PC: no arm moves. The lab's cameras in the headset (the D415
                              # as a 3D scene, the wrist cameras above); the simulated arms at http://127.0.0.1:18767/
+scripts/teleop nero-try      # THE REAL ARMS MOVE (step 3, below); nero-record: the same, recording demos
 scripts/teleop stop          # from a second terminal: ends the session
 ```
+
+## The real arms (step 3)
+
+THE ARMS MOVE. The arms are reached only through the lab's arm helper (RoboCore's `python/dev/nero_side.py`, the one
+the lab's `tele.sh` starts), which keeps its own safety under this program: every joint at most 20 deg/s, the joint
+fences, refused jumps, and watchdogs (an arm behind its command, no feedback, a controller error, the last link out
+of its box) that stop an arm where it is, holding. This program never switches a motor on or off.
+
+On the lab PC (RustDesk terminal or ssh), with someone at the arms and the e-stop:
+
+```
+tele.sh check                  # the helper and RoboCore's cameras (nothing moves)
+tele.sh on left; tele.sh goto left ready
+tele.sh on right; tele.sh goto right ready
+tele.sh status                 # both arms "running"; RoboCore's stack NOT running (tele.sh down if it is)
+```
+
+The wrist cameras and the D415: RoboCore's camera helper (uvc_stereo.py) holds them after `check`. For the cameras in
+the headset, stop only it: `python/dev/helpers.sh stop cams` in ~/shamir-teleop (the arm helper keeps running).
+
+On your PC: `scripts/teleop nero-try` (or `nero-record`). It checks on the lab PC, read-only, that the helper runs,
+both arms are on and free of faults, and nothing else would command them (no RoboCore stack, no second helper); asks
+the go/no-go questions; then the session runs as on the YAM. Recording: right thumb A starts a demo and saves it, B
+discards it; the demos are in ~/nero-teleop/episodes/<session>/ on the lab PC (copied to this PC with the videos).
+
+- When the helper stops an arm, both arms stop here too (latched, its reason on the status line). Look at the arm;
+  on the lab PC `tele.sh clear <arm>` and `tele.sh on <arm>`; then Enter in the session's terminal re-engages.
+- Ending (Ctrl-C, scripts/teleop stop, the link lost, a fault): both arms go back to ready and hold there, switched on.
+  Then park them on the lab PC: `tele.sh park left`, `tele.sh park right`, `tele.sh stop`. Never switch the power off
+  to stop them: the joints do not hold without it.
+- The tracking allowance (yam_control's: a joint further than 0.15 rad plus 0.5 s of its recent speed from its command
+  stops both arms) is a guess for the NERO: not yet measured on the arms.
 
 ## The cameras (step 2)
 
@@ -59,6 +92,7 @@ Only one teleop program may have the arms and cameras: while a NERO session runs
 | `scripts/nero_setup.py` | where the arms stand (RoboCore's `bench` frame), each arm's grasp-point box, the ready pose, the speed levels |
 | `scripts/nero_sim.py` | the simulated arms: RoboCore's compiled cell of the lab as the model (arms, grippers on their calibrated mounts, wrist cameras, desk, ext camera); mink IK with a light posture task for the 7th joint; the clearance model; the viser view |
 | `scripts/nero_sim_check.py` | the YAM's safety rules on the NERO model: PASS/FAIL per rule |
+| `scripts/nero_real.py` | the real arms through the lab's arm helper's socket (engage, joint targets, gripper, state); its watchdogs' stops become this program's latched stop |
 | `yam_live.py --robot nero --cell ...` | the live program (the YAM's) with the NERO's parts |
 
 The world frame is RoboCore's `bench`: origin on the desk top midway between the bases, x toward the wall (where the
