@@ -47,10 +47,15 @@ case "$NERO" in 1)
   # camera view keeps the left eye) and the D415 behind the arms (colour and depth: the 3D scene in the headset, as
   # YAM_STEREO=depth). Their programs run in the NERO environment there (OpenCV, pyrealsense2; ffmpeg).
   YAM_USB_CAMS=${NERO_USB_CAMS:-left_wrist=/dev/v4l/by-path/pci-0000:09:00.0-usb-0:9:1.0-video-index0,2560x720,30,mjpeg,2560 right_wrist=/dev/v4l/by-path/pci-0000:09:00.0-usb-0:8:1.0-video-index0,2560x720,30,mjpeg,2560}
-  # the wrist units' settings at every start, as RoboCore's camera helper sets them: 50 Hz flicker avoidance (else the
-  # pictures flicker under the lab's lights), automatic exposure, no backlight compensation, gain 32
+  # The wrist units' settings at every start (the order matters: manual exposure before its time). Their automatic
+  # exposure always sits at its shortest, 0.3 ms, and steers with gain alone, so under the lab's flickering lights
+  # (100 Hz) every picture is brighter or darker than the last. A fixed 10 ms, one whole flicker cycle, is steady:
+  # measured 2026-12-07 on the right wrist, gain 2: brightness 156 of 255, frame-to-frame change 0.75 (automatic: 48).
+  # The left wrist's view takes the bright light: a fixed 10 ms washed it out even at gain 0, so it stays automatic
+  # (it flickers while that light is on). NERO_CAM_CTRLS changes either.
   W="power_line_frequency:1,backlight_compensation:0,exposure_auto:3,gain:32"
-  YAM_CAM_CTRLS=${NERO_CAM_CTRLS-left_wrist=$W right_wrist=$W}
+  W10="backlight_compensation:0,exposure_auto:1,exposure_absolute:100,gain:2"
+  YAM_CAM_CTRLS=${NERO_CAM_CTRLS-left_wrist=$W right_wrist=$W10}
   YAM_STEREO=${NERO_STEREO-depth}
   export YAM_HEADSET=${NERO_HEADSET:-web} YAM_DEPTH_CAMERA=depth_camera_nero.json
   CAM_PY=$YAM_PYTHON; CAM_ENV="PATH=\$HOME/$LAB_DIR/.venv-nero/bin:\$PATH"
