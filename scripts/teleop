@@ -627,7 +627,8 @@ SETUP
     [ "$(adb devices | tr -d '\r' | awk 'NR>1 && $2=="device"' | wc -l)" = 1 ] || die "need exactly one headset on USB (adb devices)"
     lab "test -x $YAM_PYTHON" || die "no NERO environment on $LAB_HOST ($YAM_PYTHON): scripts/teleop nero-setup first"
     lab "test -f $YAM_CELL/scene.xml" || die "RoboCore's compiled cell of the lab is not where NERO_CELL says ($YAM_CELL) on $LAB_HOST"
-    # read-only: the helper runs, both arms are on and free of faults, nothing else would command them
+    # read-only: the helper runs, both arms report and are free of faults (an arm that is off is switched on after the
+    # operator's go, below), nothing else would command them
     JS=$(case "${YAM_SPEED:-7.5}" in 15) echo 0.70;; *) echo 0.35;; esac)   # the level's joint speed (nero_setup.SPEEDS)
     pre=$(ssh "${SSHO[@]}" "$LAB_HOST" "cd ~/$LAB_DIR && $YAM_PYTHON - ${NERO_HELPER_SOCK:-~/shamir-teleop/run/piper.sock} $JS" <<'PY'
 import sys
@@ -637,7 +638,7 @@ bad = other_clients()
 need = float(sys.argv[2])
 vmax = helper_vmax()
 if vmax is not None and need > vmax + 1e-6:
-    bad.append(f"this speed level needs the helper's joint cap at {need:g} rad/s, it runs at {vmax:g} (NERO_VMAX): park both arms, tele.sh stop, then NERO_VMAX=0.7 NERO_SPEED_PCT=50 tele.sh check, on, goto ready")
+    bad.append(f"this speed level needs the helper's joint cap at {need:g} rad/s, it runs at {vmax:g} (NERO_VMAX): park both arms, tele.sh stop, then NERO_VMAX=0.7 NERO_SPEED_PCT=50 tele.sh check (this command then switches the arms on and brings them to ready)")
 try:
     link = HelperLink(sys.argv[1])
     arms = link.ask({"op": "state"}).get("arms") or {}
@@ -646,10 +647,12 @@ try:
         a = arms.get(n)
         if a is None:
             bad.append(f"the helper has no {n} arm")
-        elif a.get("phase") != "running":
-            bad.append(f"the {n} arm is not on (phase {a.get('phase')}{': ' + a['fault'] if a.get('fault') else ''}): tele.sh on {n}, then tele.sh goto {n} ready")
+        elif a.get("fault"):
+            bad.append(f"the {n} arm has a fault ({a['fault']}): look at it, then tele.sh clear {n}")
+        elif a.get("phase") not in ("running", "ready"):
+            bad.append(f"the {n} arm does not report (phase {a.get('phase')}): look at its power and CAN cable")
 except (OSError, HelperError) as e:
-    bad.append(str(e))
+    bad.append(str(e) + (": NERO_VMAX=0.7 NERO_SPEED_PCT=50 ~/shamir-teleop/tele.sh check" if "not running" in str(e) else ""))
 print("\n".join(bad) if bad else "OK")
 PY
 )
@@ -665,20 +668,34 @@ $pre"
       END_SAYS="Ending (Ctrl-C, scripts/teleop stop, a lost connection, a fault) brings both arms back to ready; they stay switched on and hold (NERO_END=ready)."
       AFTER="after the session someone parks both arms with tele.sh park left / right (never by switching the power off)"
     fi
+    echo "Starting switches on any arm that is off and brings both arms to ready, the left one and then the right one, at 20 deg/s."
     echo "$END_SAYS"
     echo "The lab's helper stops an arm on its own (and it holds) if it falls behind, loses feedback or leaves its box. All of this must be true:"
     echo "  - someone is at the arms RIGHT NOW, agrees, and has the e-stop in reach"
-    echo "  - both arms are switched on and at ready (tele.sh on / goto ... ready), and the desk around them is clear"
+    echo "  - the way from where the arms are to ready is clear, and so is the desk around them"
     echo "  - nothing else will command the NERO arms (RoboCore's stack is down: tele.sh down; no other session or agent)"
     echo "  - you face the wall, the way the arms work; both controllers are on"
     echo "  - $AFTER"
-    CONFIRM_TEXT="Operator $(id -un)@$(hostname -s) at the terminal prompt of scripts/teleop $1 on $(date '+%Y-%m-%d %H:%M:%S %Z'): both real NERO arms through the lab's arm helper, speed level ${YAM_SPEED:-7.5} cm/s, hand scale ${YAM_SCALE:-0.667}, until Ctrl-C. Shown as conditions that must all be true: someone is at the arms right now, agrees, and has the e-stop in reach; both arms are switched on and at ready and the desk around them is clear; nothing else will command the NERO arms (RoboCore's stack is down); the operator faces the wall, both controllers on; $AFTER. $END_SAYS"
+    CONFIRM_TEXT="Operator $(id -un)@$(hostname -s) at the terminal prompt of scripts/teleop $1 on $(date '+%Y-%m-%d %H:%M:%S %Z'): both real NERO arms through the lab's arm helper, speed level ${YAM_SPEED:-7.5} cm/s, hand scale ${YAM_SCALE:-0.667}, until Ctrl-C. Shown as conditions that must all be true: someone is at the arms right now, agrees, and has the e-stop in reach; starting switches on any arm that is off and brings both arms to ready, left then right, at 20 deg/s; the way there and the desk around the arms are clear; nothing else will command the NERO arms (RoboCore's stack is down); the operator faces the wall, both controllers on; $AFTER. $END_SAYS"
     ask_yes "Is all of this true? Start?"
     if [ "${NERO_CAMERAS:-1}" = 1 ]; then
       rig_status; RELOAD=0; ensure_usb_cams; ensure_rgbd; ensure_cameras 21600 "$YAM_VIEWS" "$YAM_VIEW_ARGS"; echo "Camera view: $URL$([ "$RELOAD" = 1 ] && echo '   (restarted: reload the page)')"
     fi
     n=$([ "$1" = nero-record ] && echo nerorec || echo nero)_$(date +%Y%m%d-%H%M%S); echo "$n" > "$R/current_yam_session"; echo "$CONFIRM_TEXT" > "$D/confirm_$n.txt"
-    [ -n "${TELEOP_DRY_RUN:-}" ] && { echo "DRY RUN, nothing started: yam_session.sh $n $D/confirm_$n.txt $([ "$1" = nero-record ] && echo rec)"; exit 0; }
+    [ -n "${TELEOP_DRY_RUN:-}" ] && { echo "DRY RUN, nothing started: bring-up to ready, then yam_session.sh $n $D/confirm_$n.txt $([ "$1" = nero-record ] && echo rec)"; exit 0; }
+    # THE ARMS MOVE: switched on if off, then each brought to ready (nero_real.bring_up: as tele.sh on / goto ready, 20 deg/s)
+    echo "Bringing the arms to ready on the lab PC ..."
+    up=$(ssh "${SSHO[@]}" "$LAB_HOST" "cd ~/$LAB_DIR && $YAM_PYTHON -u - ${NERO_HELPER_SOCK:-~/shamir-teleop/run/piper.sock}" <<'PY' | tee /dev/stderr | tail -n 1
+import sys
+sys.path.insert(0, "scripts")
+from nero_real import bring_up
+from nero_setup import READY
+why = bring_up(sys.argv[1], READY, log=lambda m: print("  " + m, flush=True))
+print("READY" if not why else "NOT READY: " + why, flush=True)
+PY
+)
+    [ "$up" = READY ] || die "the arms were not brought to ready: ${up#NOT READY: }
+Look at the arms. Nothing else was started; an arm that moved holds where it is (the helper keeps it on)."
     exec "$BASH" "$P/scripts/ops/yam_session.sh" "$n" "$D/confirm_$n.txt" $([ "$1" = nero-record ] && echo rec);;
   nero-sim)   # simulated arms: no arm moves; the lab's cameras are shown (YAM_HEADSET=web: in the headset, the D415 as a 3D scene)
     LAB_STARTS=$YAM_STARTS; lab_check; yam_free

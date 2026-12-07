@@ -122,6 +122,81 @@ def other_clients() -> list[str]:
     return found
 
 
+BRINGUP_SPEED = 0.35  # rad/s per joint, bringing an arm to ready at the start (tele.sh goto's speed with the helper's default cap)
+AT_READY = math.radians(1.0)  # an arm this close to ready on every joint is there (as tele.sh goto)
+
+
+def bring_up(sock: str, ready: Sequence[float], names: Sequence[str] = ("left", "right"), speed: float = BRINGUP_SPEED,
+             log=print, timeout_s: float = 60.0) -> str:
+    """The start of a real session (scripts/teleop nero-try/nero-record, after the operator's go): switch on each arm
+    that is off, then bring the arms to `ready` one after the other, as `tele.sh on` and `tele.sh goto <arm> ready` do:
+    every joint walks straight to its ready angle at `speed` (the helper's own goto walks the same way, each joint at its
+    cap until it is there: the same path, slower than the helper's cap when that was raised for speed 15). The helper
+    keeps its fences, box and watchdogs. Returns why not, or '' when both arms are on, at ready and free of faults; on a
+    failure every arm is told to hold where it is."""
+    link = HelperLink(sock, timeout=8.0)  # switching on waits up to 5 s in the helper
+
+    def hold_all() -> None:
+        for n in names:
+            try:
+                link.ask({"op": "hold", "role": n})
+            except (OSError, HelperError, ValueError):
+                pass
+
+    try:
+        arms = link.ask({"op": "state"}).get("arms") or {}
+        for n in names:
+            a = arms.get(n)
+            if a is None:
+                return f"the helper has no {n} arm"
+            if a.get("phase") == "nocan":
+                return f"the {n} arm does not report (no CAN feedback): look at its power and cable"
+            if a.get("fault"):
+                return f"the {n} arm has a fault ({a['fault']}): look at it, then tele.sh clear {n}"
+        for n in names:
+            if arms[n].get("phase") != "running":
+                log(f"switching the {n} arm on ...")
+                r = link.ask({"op": "on", "role": n})
+                if r.get("error"):
+                    return f"switching the {n} arm on: {r['error']}"
+        target = [float(v) for v in ready]
+        for n in names:
+            st = link.ask({"op": "state", "role": n})
+            goal = [float(v) for v in st["q"]]
+            far = max(abs(g - t) for g, t in zip(goal, target))
+            if far < AT_READY:
+                log(f"the {n} arm is at ready")
+                continue
+            log(f"bringing the {n} arm to ready ({math.degrees(far):.0f} deg on its furthest joint, {math.degrees(speed):.0f} deg/s) ...")
+            t0 = last = time.monotonic()
+            while True:
+                time.sleep(0.05)
+                now = time.monotonic()
+                step, last = speed * (now - last), now
+                goal = [g + min(max(t - g, -step), step) for g, t in zip(goal, target)]
+                r = link.ask({"op": "goto", "role": n, "q": goal})
+                if r.get("error"):
+                    hold_all()
+                    return f"the {n} arm: {r['error']}"
+                st = link.ask({"op": "state", "role": n})
+                if st.get("fault") or st.get("phase") != "running":
+                    hold_all()
+                    return f"the {n} arm stopped on its way to ready: {st.get('fault') or 'phase ' + str(st.get('phase'))}"
+                off = max(abs(q - t) for q, t in zip(st["q"], target))
+                if off < AT_READY:
+                    log(f"the {n} arm is at ready")
+                    break
+                if now - t0 > timeout_s:
+                    hold_all()
+                    return f"the {n} arm is not at ready after {timeout_s:g} s ({math.degrees(off):.0f} deg off): it holds there"
+        return ""
+    except (OSError, HelperError, ValueError, KeyError) as e:
+        hold_all()
+        return f"the arm helper: {type(e).__name__}: {e}"
+    finally:
+        link.close()
+
+
 class RealNeroPair(SimNeroPair):
     sim = False
 

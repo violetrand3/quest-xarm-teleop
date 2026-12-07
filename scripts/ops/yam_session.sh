@@ -118,6 +118,30 @@ fi
 # short by read's own timer, wherever it is (2026-11-18, twice: the ending stopped half way, the loop went on, and the
 # tunnel and the console tail were left running; the lab program had lowered the arms to rest).
 STOP=0; IN_LOOP=0
+# Enter: the lab program is asked to acknowledge, and what it ANSWERS is said here (until 2026-12-07 this said
+# "Acknowledged." at once, also when the program refused: a NERO arm the lab's helper had stopped stayed stopped)
+NERO_TELE=${NERO_TELE:-"~/shamir-teleop/tele.sh"}   # the lab's arm commands on the NERO PC (~: its home there)
+enter_pressed() {
+  local before after i reply
+  before=$(grep -c '^acknowledged:\|^not acknowledged:' "$D/yam_$N.console.txt" 2>/dev/null); before=${before:-0}
+  ssh "${SSHO[@]}" "$H" "kill -USR1 \$(cat ~/$L/yam_pid_$N)" || { msg "Enter: the lab program could not be reached."; return; }
+  for i in $(seq 1 12); do
+    after=$(grep -c '^acknowledged:\|^not acknowledged:' "$D/yam_$N.console.txt" 2>/dev/null)
+    [ "${after:-0}" -gt "$before" ] && break; sleep 0.25
+  done
+  reply=$(grep '^acknowledged:\|^not acknowledged:' "$D/yam_$N.console.txt" 2>/dev/null | tail -n +$((before + 1)) | tail -n 1)
+  case "$reply" in
+    "not acknowledged:"*)
+      msg "NOT CLEARED: ${reply#not acknowledged: }" | cut -c1-400
+      if [ "$ROBOT" = NERO ]; then
+        for arm in left right; do
+          printf '%s' "$reply" | grep -q "$arm arm:" && msg "  the $arm arm, after looking at it, on this PC: ssh $H '$NERO_TELE clear $arm && $NERO_TELE on $arm'   then Enter here again"
+        done
+      fi;;
+    acknowledged:*) msg "Acknowledged: ${reply#acknowledged: }";;
+    *) msg "Enter sent; the lab program has not answered yet (its next status line tells)";;
+  esac
+}
 end_now() { trap "" INT TERM HUP PIPE; echo; msg "Ending the session." 2> /dev/null; finish 2> /dev/null; exit 130; }
 on_stop() { [ "$BASHPID" = "$$" ] || exit 130; if [ "$IN_LOOP" = 1 ]; then STOP=1; else end_now; fi; }
 trap on_stop INT TERM HUP PIPE
@@ -160,7 +184,7 @@ while true; do
     msg "The $ROBOT program is ending by itself: $(sed -n 's/^ENDING: //p' "$D/yam_$N.console.txt" | head -1)"; finish; exit 0
   fi
   if [ "$TTY" = 1 ]; then
-    IFS= read -r -t 0.5 _ < /dev/tty && [ "$STOP" = 0 ] && { ssh "${SSHO[@]}" "$H" "kill -USR1 \$(cat ~/$L/yam_pid_$N)" && msg "Acknowledged."; }
+    IFS= read -r -t 0.5 _ < /dev/tty && [ "$STOP" = 0 ] && enter_pressed
     [ "$STOP" = 1 ] && end_now
   else sleep 0.5; fi
   # the lab program's status line names its robot (YAM or NERO): until 2026-12-07 only YAM lines were read, so a NERO

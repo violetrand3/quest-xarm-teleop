@@ -99,6 +99,39 @@ class RealNeroOnStandInArms(unittest.TestCase):
         finally:
             pair.close()
 
+    def test_bring_up_switches_the_arms_on_and_walks_each_to_ready_then_the_end_parks_them(self):
+        # scripts/teleop nero-try/nero-record: after the operator's go, both arms from off (wherever the helper's
+        # stand-in arms start) to ready; then the session's end folds them into rest again; then a second start
+        import nero_real
+        from nero_setup import ARMS, READY, limits_at
+
+        nero_real.other_clients = lambda: []
+        said = []
+        self.assertEqual(nero_real.bring_up(self.sock, READY, log=said.append, speed=1.0), "")
+        self.assertTrue(any("switching the left arm on" in m for m in said), said)
+        pair = nero_real.RealNeroPair(ARMS, limits_at(7.5), Path(CELL), self.sock, log=lambda m: None)
+        try:
+            for n in pair.names:
+                self.assertLess(max(abs(q - r) for q, r in zip(pair.joints(n)[:7], READY)), nero_real.AT_READY)
+            self.assertEqual(pair.park_all(), "")
+            t0 = time.monotonic()
+            while time.monotonic() - t0 < 60 and set(pair.park_progress().values()) != {"parked, motors off"}:
+                time.sleep(0.5)
+        finally:
+            pair.close()
+        said.clear()
+        self.assertEqual(nero_real.bring_up(self.sock, READY, log=said.append, speed=1.0), "")  # from rest, switched off
+        self.assertTrue(any("switching the right arm on" in m for m in said) and any("bringing the right arm" in m for m in said), said)
+
+    def test_bring_up_refuses_an_arm_with_a_fault_and_moves_nothing(self):
+        import nero_real
+        from nero_setup import READY
+
+        self.op("on", "--role", "right")
+        self.op("estop", "--role", "right")
+        why = nero_real.bring_up(self.sock, READY, log=lambda m: None)
+        self.assertIn("right arm has a fault", why)
+
 
 if __name__ == "__main__":
     unittest.main()

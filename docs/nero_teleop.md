@@ -29,23 +29,27 @@ scripts/teleop stop          # from a second terminal: ends the session
 THE ARMS MOVE. The arms are reached only through the lab's arm helper (RoboCore's `python/dev/nero_side.py`, the one
 the lab's `tele.sh` starts), which keeps its own safety under this program: every joint at most 20 deg/s, the joint
 fences, refused jumps, and watchdogs (an arm behind its command, no feedback, a controller error, the last link out
-of its box) that stop an arm where it is, holding. This program never switches a motor on or off.
+of its box) that stop an arm where it is, holding. The control program itself never switches a motor on or off:
+it asks the helper, as `tele.sh` does (on at the start, park at the end).
 
-On the lab PC (RustDesk terminal or ssh), with someone at the arms and the e-stop:
+Once on the lab PC (after it starts, or after `tele.sh stop`), start the helper (nothing moves; this is the faster
+start that speed 15 needs, see below):
 
 ```
-tele.sh check                  # the helper and RoboCore's cameras (nothing moves)
-tele.sh on left; tele.sh goto left ready
-tele.sh on right; tele.sh goto right ready
-tele.sh status                 # both arms "running"; RoboCore's stack NOT running (tele.sh down if it is)
+NERO_VMAX=0.7 NERO_SPEED_PCT=50 tele.sh check    # the helper and RoboCore's cameras
+tele.sh status                                   # RoboCore's stack NOT running (tele.sh down if it is)
 ```
 
 The wrist cameras and the D415: RoboCore's camera helper (uvc_stereo.py) holds them after `check`. For the cameras in
 the headset, stop only it: `python/dev/helpers.sh stop cams` in ~/shamir-teleop (the arm helper keeps running).
 
-On your PC: `scripts/teleop nero-try` (or `nero-record`). It checks on the lab PC, read-only, that the helper runs,
-both arms are on and free of faults, and nothing else would command them (no RoboCore stack, no second helper); asks
-the go/no-go questions; then the session runs as on the YAM. Recording: right thumb A starts a demo and saves it, B
+On your PC, with someone at the arms and the e-stop: `scripts/teleop nero-try` (or `nero-record`). It checks on the
+lab PC, read-only, that the helper runs, both arms report and are free of faults, and nothing else would command them
+(no RoboCore stack, no second helper); asks the go/no-go questions; after the operator's go it switches on each arm
+that is off and brings the arms to ready, the left one and then the right one, at 20 deg/s (nero_real.bring_up: what
+`tele.sh on` and `tele.sh goto <arm> ready` do, on the same path, slower than the faster helper's own goto); then the
+session runs as on the YAM. The path from the folded rest pose to ready keeps clear of the desk and the other arm in
+the lab's model (checked 2026-12-07; the only contact is the rest pose's own: the gripper resting on link 5). Recording: right thumb A starts a demo and saves it, B
 discards it; the demos are in ~/nero-teleop/episodes/<session>/ on the lab PC (copied to this PC with the videos).
 
 - When the helper stops an arm, both arms stop here too (latched, its reason on the status line). Look at the arm;
@@ -53,7 +57,7 @@ discards it; the demos are in ~/nero-teleop/episodes/<session>/ on the lab PC (c
 - Ending (Ctrl-C, scripts/teleop stop, the link lost, a fault): both arms go back to ready, then the lab's helper folds
   them into their rest pose at its own parking speed (10 deg/s, about 15 s) and switches their motors off, as
   `tele.sh park` does: the session says "parked at rest and switched off". The helper keeps running, so the next
-  session needs only `tele.sh on <arm>` and `tele.sh goto <arm> ready`. `NERO_END=ready` in the settings keeps the
+  session starts from there by itself (it switches them on and brings them to ready). `NERO_END=ready` keeps the
   old ending (both arms hold at ready, switched on; park them yourself). An arm that cannot be brought back or
   folded holds where it is (the helper keeps it on): look at it, then `tele.sh park`. Never switch the power off to
   stop them: the joints do not hold without it.
@@ -133,8 +137,8 @@ shapes are RoboCore's; the desk is "the table" in every message, as on the YAM.
 
 The lab's helper walks every joint at NERO_VMAX (0.35 rad/s as the lab starts it) and runs the arms' controllers at
 NERO_SPEED_PCT (20%). Level 15 needs it started faster, after parking both arms and `tele.sh stop`:
-`NERO_VMAX=0.7 NERO_SPEED_PCT=50 tele.sh check`, then `on` and `goto ... ready` as usual (a `goto` then also moves at up
-to 40 deg/s; `park` keeps its own 10 deg/s). nero-try refuses a level whose joint speed is above the helper's cap (the
+`NERO_VMAX=0.7 NERO_SPEED_PCT=50 tele.sh check` (a `tele.sh goto` then moves at up to 40 deg/s; nero-try's own
+bring-up to ready keeps 20 deg/s, and `park` its own 10 deg/s). nero-try refuses a level whose joint speed is above the helper's cap (the
 arms would fall behind and stop). Go up one level at a time, small movements first, someone at the e-stop.
 
 ## Checks
