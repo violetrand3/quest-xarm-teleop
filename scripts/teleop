@@ -548,8 +548,24 @@ case "${1:-}" in
   nero-sync) lab_sync "${2:-}";;
   nero-setup)   # the NERO PC's own Python environment for the live program (MuJoCo, as RoboCore's; mink for the IK; viser)
     lab "test -d ~/$LAB_DIR/scripts" || die "nothing installed on $LAB_HOST yet: scripts/teleop nero-sync first"
-    lab "cd ~/$LAB_DIR && { test -x .venv-nero/bin/python || ${NERO_SETUP_PY:-python3} -m venv .venv-nero; } && .venv-nero/bin/python -m pip install -q --upgrade pip && .venv-nero/bin/python -m pip install -q 'mujoco==3.17.0' mink quadprog viser numpy && .venv-nero/bin/python -c 'import mujoco, mink, viser; print(\"NERO environment ready: mujoco\", mujoco.__version__)'" \
-      || die "making the environment on $LAB_HOST failed (above); NERO_SETUP_PY in the settings names another Python 3.10+ there";;
+    ssh "${SSHO[@]}" "$LAB_HOST" "bash -s -- '$LAB_DIR' '${NERO_SETUP_PY:-python3}'" <<'SETUP' || die "making the environment on $LAB_HOST failed (above); NERO_SETUP_PY in the settings can name another Python 3.10+ there"
+set -e
+cd ~/"$1"; PY=$2; V=.venv-nero
+# A venv without pip (Ubuntu's python3 without its python3-venv package makes the folder, then fails) is made again
+if [ -x $V/bin/python ] && ! $V/bin/python -m pip --version > /dev/null 2>&1; then rm -rf $V; fi
+if [ ! -x $V/bin/python ]; then
+  "$PY" -m venv $V > /dev/null 2>&1 || { rm -rf $V; "$PY" -m venv --without-pip $V; }
+fi
+if ! $V/bin/python -m pip --version > /dev/null 2>&1; then
+  echo "this Python cannot put pip into a venv (no ensurepip): pip from PyPA's own bootstrap script (get-pip.py)"
+  curl -sSf https://bootstrap.pypa.io/get-pip.py -o $V/get-pip.py
+  $V/bin/python $V/get-pip.py -q
+fi
+$V/bin/python -m pip install -q --upgrade pip
+$V/bin/python -m pip install -q 'mujoco==3.17.0' mink quadprog viser numpy
+$V/bin/python -c 'import mujoco, mink, viser; print("NERO environment ready: mujoco", mujoco.__version__)'
+SETUP
+    ;;
   nero-sim)   # simulation only: no arm moves (the NERO PC computes, its arms and cameras are not touched)
     LAB_STARTS=$YAM_STARTS; lab_check; yam_free
     lab "test -x $YAM_PYTHON" || die "no NERO environment on $LAB_HOST ($YAM_PYTHON): scripts/teleop nero-setup first"
