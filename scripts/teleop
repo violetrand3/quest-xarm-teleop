@@ -19,12 +19,25 @@
 #   scripts/teleop yam-try            the same with the REAL YAM arms: THEY MOVE (YAM_SPEED in the settings; go/no-go questions first;
 #                                     needs the bring-up recorded on the lab host). stop / Ctrl-C lower them to rest
 #   scripts/teleop yam-record         yam-try recording demos (right thumb A starts / saves, B discards; the RealSense)
+#   scripts/teleop nero-setup         the NERO lab (docs/nero_teleop.md): make the Python environment on its PC (once)
+#   scripts/teleop nero-sync          install this checkout's programs on the NERO lab's PC (as sync)
+#   scripts/teleop nero-sim           both controllers drive the two SIMULATED NERO arms on the NERO lab's PC (no hardware);
+#                                     watch them at http://127.0.0.1:18767/
 #
 # Settings: config/teleop_session.conf.  THE ARM MOVES in "record" and "try": they ask the go/no-go questions first
 # and save what you typed with the session. Ctrl-C during a session ends it cleanly.
 set -u
 P=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)   # this checkout, wherever it is
 . "$P/config/teleop_session.conf" || exit 2
+# The NERO lab (docs/nero_teleop.md) has its own PC and its own installed copy: every nero-* command runs against them,
+# with the YAM's session (scripts/ops/yam_session.sh) and live program (yam_live.py --robot nero).
+case "${1:-}" in nero-*)
+  [ -n "${NERO_LAB_HOST:-}" ] || { echo "STOP: set NERO_LAB_HOST in config/teleop_session.conf (the NERO lab's PC as ssh reaches it, e.g. user@its-address)" >&2; exit 2; }
+  LAB_HOST=$NERO_LAB_HOST; LAB_DIR=${NERO_LAB_DIR:-nero-teleop}
+  # ~ and $(...) are worked out on the NERO PC (these strings go into the commands sent there)
+  export YAM_ROBOT=nero YAM_PYTHON=${NERO_PY:-"~/$LAB_DIR/.venv-nero/bin/python"} YAM_SPEED=${NERO_SPEED:-7.5} YAM_SCALE=${NERO_SCALE:-${YAM_SCALE:-0.667}}
+  export YAM_CELL=${NERO_CELL:-'~/shamir-teleop/build/cell/$(tr -d "[:space:]" < ~/shamir-teleop/build/tmp/stack-cell-shamir)'};;
+esac
 . "$P/scripts/ops/local_mode.sh"; local_ports   # at the lab host itself: no SSH, no tunnels
 SSHO=(-o BatchMode=yes -o ControlMaster=no -o ControlPath=none -o ConnectTimeout=10)
 D=$P/data/sessions; R=$P/run; L=$LAB_DIR/logs; URL="http://127.0.0.1:$RELAY_LOCAL_PORT/"
@@ -159,7 +172,11 @@ folders (earlier copies, and files that sync moved out because the repository no
 TXT
 }
 yam_free() {   # one YAM program at a time on the lab host (yam_live.py also locks the real arms itself); a valid speed level
-  case "${YAM_SPEED:-7.5}" in 7.5|15|30|50) ;; *) die "YAM_SPEED=${YAM_SPEED} in the settings is not a speed level (7.5, 15, 30 or 50 cm/s)";; esac
+  if [ "${YAM_ROBOT:-yam}" = nero ]; then
+    case "${YAM_SPEED:-7.5}" in 5|7.5|15) ;; *) die "NERO_SPEED=${YAM_SPEED} in the settings is not a NERO speed level (5, 7.5 or 15 cm/s)";; esac
+  else
+    case "${YAM_SPEED:-7.5}" in 7.5|15|30|50) ;; *) die "YAM_SPEED=${YAM_SPEED} in the settings is not a speed level (7.5, 15, 30 or 50 cm/s)";; esac
+  fi
   lab "pgrep -f '[s]cripts/yam_live.py' > /dev/null" && die "a YAM session is already running on the lab host (maybe someone else's): it must end first (scripts/teleop status shows it)"
   return 0; }
 lab_version() { lab "cat ~/$LAB_DIR/SYNCED_FROM.txt 2>/dev/null"; }   # e.g. "452b17c 2026-11-02, installed by dev@pc on ..."
@@ -528,5 +545,18 @@ case "${1:-}" in
     n=$([ "$1" = yam-record ] && echo yamrec || echo yam)_$(date +%Y%m%d-%H%M%S); echo "$n" > "$R/current_yam_session"; echo "$CONFIRM_TEXT" > "$D/confirm_$n.txt"
     [ -n "${TELEOP_DRY_RUN:-}" ] && { echo "DRY RUN, nothing started: yam_session.sh $n $D/confirm_$n.txt $([ "$1" = yam-record ] && echo rec)"; exit 0; }
     exec "$BASH" "$P/scripts/ops/yam_session.sh" "$n" "$D/confirm_$n.txt" $([ "$1" = yam-record ] && echo rec);;
-  *) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 1;;
+  nero-sync) lab_sync "${2:-}";;
+  nero-setup)   # the NERO PC's own Python environment for the live program (MuJoCo, as RoboCore's; mink for the IK; viser)
+    lab "test -d ~/$LAB_DIR/scripts" || die "nothing installed on $LAB_HOST yet: scripts/teleop nero-sync first"
+    lab "cd ~/$LAB_DIR && { test -x .venv-nero/bin/python || ${NERO_SETUP_PY:-python3} -m venv .venv-nero; } && .venv-nero/bin/python -m pip install -q --upgrade pip && .venv-nero/bin/python -m pip install -q 'mujoco==3.17.0' mink quadprog viser numpy && .venv-nero/bin/python -c 'import mujoco, mink, viser; print(\"NERO environment ready: mujoco\", mujoco.__version__)'" \
+      || die "making the environment on $LAB_HOST failed (above); NERO_SETUP_PY in the settings names another Python 3.10+ there";;
+  nero-sim)   # simulation only: no arm moves (the NERO PC computes, its arms and cameras are not touched)
+    LAB_STARTS=$YAM_STARTS; lab_check; yam_free
+    lab "test -x $YAM_PYTHON" || die "no NERO environment on $LAB_HOST ($YAM_PYTHON): scripts/teleop nero-setup first"
+    lab "test -f $YAM_CELL/scene.xml" || die "RoboCore's compiled cell of the lab is not where NERO_CELL says ($YAM_CELL) on $LAB_HOST"
+    ps -eo args | grep -q '[b]ash .*teleop_live_session\|[b]ash .*yam_session' && die "another session is running on this PC; end it first"
+    [ "$(adb devices | tr -d '\r' | awk 'NR>1 && $2=="device"' | wc -l)" = 1 ] || die "need exactly one headset on USB (adb devices)"
+    n=nerosim_$(date +%Y%m%d-%H%M%S); echo "$n" > "$R/current_yam_session"
+    exec "$BASH" "$P/scripts/ops/yam_session.sh" "$n";;
+  *) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 1;;
 esac

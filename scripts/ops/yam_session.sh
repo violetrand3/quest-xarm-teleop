@@ -6,9 +6,12 @@
 # Ctrl-C ends it: the lab program lowers both arms to rest first. Enter acknowledges a latched hand problem.
 set -u
 P=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd); . "$P/config/teleop_session.conf" || exit 2
+[ "${YAM_ROBOT:-yam}" = nero ] && { LAB_HOST=$NERO_LAB_HOST; LAB_DIR=${NERO_LAB_DIR:-nero-teleop}; }   # scripts/teleop nero-*: the NERO lab's PC
 H=$LAB_HOST; D=${TELEOP_DATA_DIR:-$P/data/sessions}; R=$P/run; N=$1; CONF=${2:-}; REC=$([ "${3:-}" = rec ] && echo 1 || echo 0); L=$LAB_DIR/logs
 YAM_RECORD_CAMS=${YAM_RECORD_CAMS:-rs_color}   # cameras saved with every demo (settings): rs_color, rs_depth, left_wrist, right_wrist, zed
 if [ -n "$CONF" ]; then KIND="real arms"; ARMS="--arms real --moves-real-arms"; else KIND="simulation, no hardware"; ARMS="--arms sim"; fi
+# The NERO lab (scripts/teleop nero-*): the same session with yam_live.py --robot nero and RoboCore's cell of the lab
+[ "${YAM_ROBOT:-yam}" = nero ] && ARMS="$ARMS --robot nero --cell $YAM_CELL"
 LAB_PY=${YAM_PYTHON:-/home/dev/yam/i2rt/.venv/bin/python}   # I2RT's environment on the lab host
 LINK_PORT=18766; VIEW_PORT=18767                               # this PC; the lab program listens on 28766 / 28767
 . "$P/scripts/ops/local_mode.sh"; local_ports                  # at the lab host itself: no SSH, no tunnels, the programs' own ports

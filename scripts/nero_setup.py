@@ -1,0 +1,53 @@
+"""Bimanual NERO (the Nine Scale lab, PC tirth-ninescale): where the two arms stand, and the limits every target
+passes. Pure data; no hardware here. The YAM's control (yam_control, yam_limits, yam_teleop) drives these arms
+unchanged; only the arm layer (nero_sim / nero_real) and this file are the NERO's own.
+
+World frame: RoboCore's `bench` frame of the lab's cell (places/nero_lab/scene.json in RoboCore): origin on the desk
+top midway between the two arm bases, x toward the wall (where the arms work), y toward the left arm, z up. The
+operator stands behind the arms facing the wall, so x is "forward" and y "left", as on the YAM. Metres and radians.
+
+Placement (RoboCore's cell, from the lab's drilling drawing of 30 Nov 2026 and measured): both bases on the desk,
+0.895 m apart centre to centre, 0.10 m from the desk's near edge, each turned 180 deg (its own x axis points away
+from the wall): the arms reach back over themselves toward the wall. The kinematic and clearance models (arm,
+gripper and its calibrated mount, the wrist camera brackets, the desk, the ext camera) are RoboCore's compiled cell
+(`--cell`, build/cell/<hash>/scene.xml), so the lab's calibrations carry over.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import math
+
+from yam_setup import RAMP_S, ArmSetup, Limits
+
+BASE_SPACING = 0.895  # m, centre to centre (RoboCore's cell: measured; the drawing said 0.929)
+# The grasp point's box. x: from the desk's near edge (-0.10) to 0.50: the wall's instruments (a roller mixer,
+# racks; not in the model) stand from about x 0.50, so the grasp point stays off them. y: each arm's half of the
+# desk (0.914 m) and 0.20 m past the middle; the clearance check keeps the two arms apart there. z: the desk top to
+# 0.55 m (with the gripper pointing down the arm reaches the desk only 0.30-0.50 m from its base, and nothing above
+# 0.30 m; pointing sideways it reaches higher).
+BOX_NEAR, BOX_FAR, BOX_MID, BOX_TOP = -0.10, 0.50, 0.20, 0.55
+LEFT = ArmSetup("left", "can0", (0.0, BASE_SPACING / 2, 0.0), math.pi, (BOX_NEAR, BOX_FAR, -BOX_MID, 0.90, 0.0, BOX_TOP))
+RIGHT = ArmSetup("right", "can1", (0.0, -BASE_SPACING / 2, 0.0), math.pi, (BOX_NEAR, BOX_FAR, -0.90, BOX_MID, 0.0, BOX_TOP))
+ARMS = (LEFT, RIGHT)
+
+# The ready pose (RoboCore's named pose `ready`, both arms): the gripper over the desk in front of the arm. The
+# simulation starts there, and a session ends there (the real arms are then parked by the lab's helper).
+READY = [math.radians(v) for v in (0.9, 24.6, -1.3, 87.1, -8.3, -21.2, 66.6)]
+
+# Speed levels, named by the tool's top speed in cm/s: (tool m/s, turn deg/s, joint rad/s, gripper opening/s,
+# clearance m). The real arms' helper (RoboCore's nero_side.py) walks every joint at no more than 0.35 rad/s
+# (NERO_VMAX, 20 deg/s): above that a command only runs ahead of the arm, so the levels for the real arms keep the
+# joint speed at 0.35. Level 15 needs the helper's NERO_VMAX raised: simulation only for now.
+SPEEDS = {5: (0.05, 15.0, 0.35, 1.0, 0.01), 7.5: (0.075, 22.5, 0.35, 1.0, 0.01),
+          15: (0.15, 45.0, 0.70, 2.0, 0.015)}  # fmt: skip
+REAL_SPEEDS = (5, 7.5)
+
+
+def limits_at(speed_cm_s: float, base: Limits | None = None) -> Limits:
+    """The limits for one of the NERO's SPEEDS levels; every other limit as in yam_setup.Limits."""
+    if speed_cm_s not in SPEEDS:
+        raise ValueError(f"speed {speed_cm_s:g} cm/s is not a NERO level; the levels are {', '.join(f'{s:g}' for s in SPEEDS)}")
+    v, w, j, g, c = SPEEDS[speed_cm_s]
+    return dataclasses.replace(base or Limits(), tool_speed=v, tool_rot_speed=math.radians(w), joint_speed=j, grip_speed=g,
+                               clearance=c, tip_gap=0.01, tool_accel=v / RAMP_S, tool_rot_accel=math.radians(w) / RAMP_S)  # fmt: skip

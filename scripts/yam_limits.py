@@ -164,18 +164,18 @@ def joint_step(q_last: Sequence[float], q_ik: Sequence[float], ranges: Sequence[
     return JointStep(q, notes)
 
 
-def joint_velocity(q_prev: Sequence[float] | None, q_new: Sequence[float], lim: Limits) -> list[float]:
+def joint_velocity(q_prev: Sequence[float] | None, q_new: Sequence[float], lim: Limits, n_arm: int = 6) -> list[float]:
     """The joint velocities (rad/s) that go with a position command: the change since the last command over one control
-    step, the 6 arm joints; 0 for the gripper. All 0 when there is no last command, or when any joint changed faster than
+    step, the n_arm arm joints (6 on the YAM); 0 for the gripper. All 0 when there is no last command, or when any joint changed faster than
     the joint speed limit allows (a jump in the commands: a stop where the arm is, a fault, the start), so that a
     velocity is only ever sent for a movement the limits made."""
     n = len(q_new)
     if q_prev is None:
         return [0.0] * n
-    v = [(b - a) / lim.dt for a, b in zip(q_prev[:6], q_new[:6])]
+    v = [(b - a) / lim.dt for a, b in zip(q_prev[:n_arm], q_new[:n_arm])]
     if any(abs(x) > lim.joint_speed * 1.05 + 1e-9 for x in v):
         return [0.0] * n
-    return v + [0.0] * (n - 6)
+    return v + [0.0] * (n - n_arm)
 
 
 def _mm(p: Sequence[float]) -> str:

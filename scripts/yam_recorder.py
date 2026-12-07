@@ -21,8 +21,8 @@ FORMAT = "quest-yam-bimanual-episode-v1"
 ARM_FIELDS = {
     "clutch": "this hand's clutch state; ACTIVE = the arm is following the hand",
     "arm": "the arm's state in the control step (idle, following, held, let go, fault)",
-    "q_cmd": "joint command sent this step: joints 1-6 (rad) and the gripper opening (0 = closed, 1 = open)",
-    "q_meas": "measured joints 1-6 (rad) and gripper opening, read at the start of this step (simulation: the command read back)",
+    "q_cmd": "joint command sent this step: the arm joints (rad; 6 on the YAM, 7 on the NERO) and last the gripper opening (0 = closed, 1 = open)",
+    "q_meas": "measured arm joints (rad) and last the gripper opening, read at the start of this step (simulation: the command read back)",
     "tcp_p": "tool (grasp point) position from the measured joints, metres, world frame (yam_setup.py: origin on the table midway between the bases, x away from the operator, y left, z up)",
     "tcp_q": "tool orientation from the measured joints, quaternion x, y, z, w, world frame",
     "target_p": "the tool target this step after the box, speed and lag limits, metres, world frame; null when not following",
@@ -66,7 +66,7 @@ class YamEpisodeRecorder(EpisodeRecorder):
                 ep["travel_mm"] += math.dist(p, last[n]) * 1000.0
             last[n] = p
             q = a.get("q_meas")
-            if q is not None and len(q) > 6 and q[6] is not None:
-                closed = round((1.0 - q[6]) * 100.0, 2)
+            if q is not None and len(q) > 6 and q[-1] is not None:  # the gripper opening is last (YAM: 7 values, NERO: 8)
+                closed = round((1.0 - q[-1]) * 100.0, 2)
                 ep["grip_min"], ep["grip_max"] = min(ep["grip_min"], closed), max(ep["grip_max"], closed)
         ep["last_p"] = last

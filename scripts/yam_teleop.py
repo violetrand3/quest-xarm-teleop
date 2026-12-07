@@ -115,7 +115,7 @@ class YamTeleop:
                     if refused:
                         e.refuse_engagement(refused[0])
                     else:
-                        tool = self.control.pair.fk(h, self.control.q[h][:6])
+                        tool = self.control.pair.fk(h, self.control.q[h][:self.control.N])
                         e.engage(v, tool[0], tool[1], now_ns)
                         self.map[h].anchor(s.p_m, s.q_xyzw, tool)
                         notes[h].append("engaged")
@@ -170,7 +170,7 @@ class YamTeleop:
             self.stalled[h] = None
             notes.extend(said)
             return
-        tool = self.control.pair.fk(h, self.control.q[h][:6])
+        tool = self.control.pair.fk(h, self.control.q[h][:self.control.N])
         e.state = ARMED  # the stall stands in for the release; re-anchored where hand and tool are now
         e.engage(v, tool[0], tool[1], now_ns)
         self.map[h].anchor(s.p_m, s.q_xyzw, tool)
@@ -190,7 +190,7 @@ class YamTeleop:
             return None, "no input"
         want = 1.0 - min(max(trig, 0.0), 1.0)
         if not self.picked[h]:
-            have = self.control.q[h][6]
+            have = self.control.q[h][self.control.N]
             if self.operator_set[h] and abs(want - have) > PICKUP:
                 return None, (f"waiting for the trigger to match: the gripper is {have * 100:.0f}% open, "
                               f"the trigger asks {want * 100:.0f}%; {'press' if want > have else 'release'} it to {(1 - have) * 100:.0f}%")

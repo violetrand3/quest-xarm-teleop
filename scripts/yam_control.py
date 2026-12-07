@@ -2,14 +2,15 @@
 
 `pair` is the arm layer (yam_sim.SimYamPair today; the real arms later) and provides:
     names                          the arms, e.g. ("left", "right")
-    joint_ranges(name)             [(lo, hi)] of the 6 arm joints, rad
-    joints(name)                   measured [6 joints + gripper opening 0..1]
+    n_arm                          optional: arm joints per arm (default 6, the YAM; the NERO has 7)
+    joint_ranges(name)             [(lo, hi)] of the n_arm arm joints, rad
+    joints(name)                   measured [n_arm joints + gripper opening 0..1]
     fk(name, q6)                   tool (grasp point) pose in the world frame
     solve(name, pose, q6_init)     (q6, position error m, rotation error rad): the IK, from q6_init
     clearance_problems(q_by_name)  {what: distance m} for every pair of parts closer than allowed
     approach_direction(q_by_name, name)   optional: the unit vector along which `name` gets further from the other arm
                                    where the two are too close, or None
-    command(name, q7)              6 joints + gripper opening
+    command(name, q)               n_arm joints + gripper opening
 Every step every arm is commanded: an arm that is idle or held gets its last command again, so it stays put.
 
 Per step, for each engaged arm with a request: TargetLimiter -> IK -> joint_step (yam_limits). Then the
@@ -48,7 +49,7 @@ class Request:
 @dataclass
 class ArmReport:
     state: str  # "idle" | "following" | "held" | "let go" | "fault" | "parking"
-    q: list[float]  # what was commanded this step (6 joints + gripper)
+    q: list[float]  # what was commanded this step (n_arm joints + gripper)
     target: Any = None
     notes: list[str] = field(default_factory=list)
     reach_err_m: float = 0.0
@@ -57,14 +58,15 @@ class ArmReport:
 class BimanualControl:
     def __init__(self, pair: Any, arms: Sequence[ArmSetup], lim: Limits):
         self.pair, self.lim = pair, lim
+        self.N = int(getattr(pair, "n_arm", 6))  # arm joints per arm (6 on the YAM, 7 on the NERO); the gripper opening follows them
         self.arms = {a.name: a for a in arms}
         assert set(self.arms) == set(pair.names), "the arm layer and the setup name different arms"
         self.limiter = {n: TargetLimiter(a.box, lim) for n, a in self.arms.items()}
-        self.q = {n: list(pair.joints(n)) for n in self.arms}  # last command per arm: 6 joints + gripper
+        self.q = {n: list(pair.joints(n)) for n in self.arms}  # last command per arm: n_arm joints + gripper
         self.engaged = {n: False for n in self.arms}
         self.floor: dict[str, float | None] = {n: None for n in self.arms}  # the target height at which this arm's fingertips touch the table (while it slides along it)
         self.fault = ""
-        self._recent = {n: collections.deque([list(self.q[n][:6])], maxlen=max(2, round(0.5 / lim.dt))) for n in self.arms}
+        self._recent = {n: collections.deque([list(self.q[n][:self.N])], maxlen=max(2, round(0.5 / lim.dt))) for n in self.arms}
 
     # --- clutch ---------------------------------------------------------------------------------------------
     def engage(self, name: str) -> list[str]:
@@ -72,7 +74,7 @@ class BimanualControl:
             return [f"not engaged: {self.fault}"]
         self.engaged[name] = True
         self.floor[name] = None
-        return self.limiter[name].reset(self.pair.fk(name, self.q[name][:6]))
+        return self.limiter[name].reset(self.pair.fk(name, self.q[name][:self.N]))
 
     def release(self, name: str) -> None:
         self.engaged[name] = False
@@ -93,7 +95,7 @@ class BimanualControl:
             if req is not None and req.grip is not None:  # the gripper follows the trigger, engaged or not
                 g = min(max(req.grip, 0.0), 1.0)
                 step = self.lim.grip_speed * self.lim.dt
-                proposal[n][6] = self.q[n][6] + max(-step, min(step, g - self.q[n][6]))
+                proposal[n][self.N] = self.q[n][self.N] + max(-step, min(step, g - self.q[n][self.N]))
             if not self.engaged[n]:
                 reports[n] = ArmReport("idle", proposal[n])
                 continue
@@ -101,7 +103,7 @@ class BimanualControl:
                 self.engaged[n] = False
                 reports[n] = ArmReport("let go", proposal[n], notes=["no hand input: the arm is let go and stays where it is"])
                 continue
-            q6 = self.q[n][:6]
+            q6 = self.q[n][:self.N]
             want, floor = req.pose, self.floor[n]
             if floor is not None and want[0][2] > floor + FLOOR_FORGET:
                 floor = self.floor[n] = None  # the hand is well above the table again
@@ -140,14 +142,14 @@ class BimanualControl:
             if js.q is None:
                 reports[n] = ArmReport("held", proposal[n], ts.target, notes + [js.refused], e_pos)
                 continue
-            proposal[n][:6] = js.q
+            proposal[n][:self.N] = js.q
             reports[n] = ArmReport("following", proposal[n], ts.target, notes, e_pos)
 
         self._keep_clear(proposal, reports)
         for n in self.arms:
             self.q[n] = list(reports[n].q)
             self.pair.command(n, self.q[n])
-            self._recent[n].append(list(self.q[n][:6]))
+            self._recent[n].append(list(self.q[n][:self.N]))
         return reports
 
     def _solve(self, n: str, target: tuple, q6: list[float]):
@@ -209,7 +211,7 @@ class BimanualControl:
 
     # --- lowering to rest (every way a session ends) ---------------------------------------------------------
     def park_tick(self, rest: Mapping[str, Sequence[float]], joint_speed: float, grip_max: float | None = None) -> tuple[bool, dict[str, str]]:
-        """One step of lowering both arms to their rest poses (6 joints each). A gripper more open than grip_max is
+        """One step of lowering both arms to their rest poses (n_arm joints each). A gripper more open than grip_max is
         closed to it at the gripper speed limit (None: grippers stay as they are).
 
         Both arms are let go first. Each arm's joints move straight toward rest, the largest change limited to
@@ -222,12 +224,12 @@ class BimanualControl:
         proposal, said = {}, {}
         for n in self.arms:
             q = list(self.q[n])
-            d = [r - a for a, r in zip(q[:6], rest[n])]
+            d = [r - a for a, r in zip(q[:self.N], rest[n])]
             m = max(abs(x) for x in d)
             k = 1.0 if m <= step else step / m
-            q[:6] = [a + x * k for a, x in zip(q[:6], d)]
-            if grip_max is not None and q[6] > grip_max:
-                q[6] = max(grip_max, q[6] - self.lim.grip_speed * self.lim.dt)
+            q[:self.N] = [a + x * k for a, x in zip(q[:self.N], d)]
+            if grip_max is not None and q[self.N] > grip_max:
+                q[self.N] = max(grip_max, q[self.N] - self.lim.grip_speed * self.lim.dt)
             proposal[n] = q
             said[n] = "lowering"
         reports = {n: ArmReport("parking", list(proposal[n])) for n in self.arms}
@@ -237,7 +239,7 @@ class BimanualControl:
             self.pair.command(n, self.q[n])
             if reports[n].state == "held":
                 said[n] = "waiting: " + "; ".join(reports[n].notes)
-            elif max(abs(a - r) for a, r in zip(self.q[n][:6], rest[n])) < 1e-6 and (grip_max is None or self.q[n][6] <= grip_max + 1e-9):
+            elif max(abs(a - r) for a, r in zip(self.q[n][:self.N], rest[n])) < 1e-6 and (grip_max is None or self.q[n][self.N] <= grip_max + 1e-9):
                 said[n] = "at rest"
         return all(s == "at rest" for s in said.values()), said
 
@@ -246,7 +248,7 @@ class BimanualControl:
         """How far (m) this arm's fingertips would press into the table with the joints q6, if that is further than
         they do now; else 0."""
         what = f"{n} fingertip pressing into the table"
-        new = self.pair.clearance_problems({m: (list(q6) + self.q[m][6:] if m == n else self.q[m]) for m in self.arms})
+        new = self.pair.clearance_problems({m: (list(q6) + self.q[m][self.N:] if m == n else self.q[m]) for m in self.arms})
         if what not in new or new[what] >= 0:
             return 0.0
         now = self.pair.clearance_problems(self.q)
@@ -255,7 +257,7 @@ class BimanualControl:
     def _keep_clear(self, proposal: dict, reports: dict) -> None:
         """Moves that would bring parts closer than allowed (and closer than now) are not made."""
         now = self.pair.clearance_problems(self.q)
-        moving = [n for n in self.arms if proposal[n][:6] != self.q[n][:6]]
+        moving = [n for n in self.arms if proposal[n][:self.N] != self.q[n][:self.N]]
 
         def worse(q_by_name: Mapping[str, Sequence[float]], slack: float = 1e-4) -> list[str]:
             new = self.pair.clearance_problems(q_by_name)
@@ -280,8 +282,8 @@ class BimanualControl:
         others = [m for m in self.arms if m != n]
         if r.state != "following" or r.target is None or len(others) != 1 or not all(others[0] in b for b in bad):
             return False
-        q6 = self.q[n][:6]
-        tool, there = self.pair.fk(n, q6), self.pair.fk(others[0], self.q[others[0]][:6])
+        q6 = self.q[n][:self.N]
+        tool, there = self.pair.fk(n, q6), self.pair.fk(others[0], self.q[others[0]][:self.N])
         # Away from the other arm: the direction between the parts that are too close, where the arm layer can say it
         # (yam_sim: from its clearance model). The line between the two grasp points is a poor stand-in: sliding
         # "along" it carried the arm 4 cm sideways past the hand in a test.
@@ -305,9 +307,9 @@ class BimanualControl:
             p = tuple(t + a + push * b for t, a, b in zip(tool[0], along, u))
             best, js = self._candidates(n, (p, q_rot), q6, give=False)
             e_pos = best[1] if best else 0.0
-            if best is None or worse({m: (list(js.q) + proposal[n][6:] if m == n else self.q[m]) for m in self.arms}, 1e-6):
+            if best is None or worse({m: (list(js.q) + proposal[n][self.N:] if m == n else self.q[m]) for m in self.arms}, 1e-6):
                 continue
-            proposal[n][:6] = js.q
+            proposal[n][:self.N] = js.q
             lim = self.limiter[n]
             v_in = min(0.0, sum(a * b for a, b in zip(lim.vel, u)))
             lim.target, lim.vel = (p, q_rot), tuple(v - v_in * b for v, b in zip(lim.vel, u))
@@ -317,13 +319,13 @@ class BimanualControl:
 
     def _hold(self, n: str, reports: dict, why: str) -> None:
         r = reports[n]
-        r.q[:6] = self.q[n][:6]
+        r.q[:self.N] = self.q[n][:self.N]
         r.state, r.notes = "held", r.notes + [why]
 
     def allowed_tracking_error(self, n: str) -> list[float]:
         """Per joint: track_err plus track_lag_s of the fastest commanded speed in the last 0.5 s."""
         h = list(self._recent[n])
-        fastest = [max((abs(b[i] - a[i]) for a, b in zip(h, h[1:])), default=0.0) / self.lim.dt for i in range(6)]
+        fastest = [max((abs(b[i] - a[i]) for a, b in zip(h, h[1:])), default=0.0) / self.lim.dt for i in range(self.N)]
         return [self.lim.track_err + self.lim.track_lag_s * v for v in fastest]
 
     def clear_fault(self) -> str:
@@ -333,21 +335,21 @@ class BimanualControl:
             return ""
         was, self.fault = self.fault, ""
         for n in self.arms:
-            self.q[n][:6] = list(self.pair.joints(n))[:6]
+            self.q[n][:self.N] = list(self.pair.joints(n))[:self.N]
             self._recent[n].clear()
-            self._recent[n].append(list(self.q[n][:6]))
+            self._recent[n].append(list(self.q[n][:self.N]))
         return f"fault cleared ({was.split(':')[0]})"
 
     def _check_tracking(self) -> None:
         for n in self.arms:
             meas = self.pair.joints(n)
             allowed = self.allowed_tracking_error(n)
-            for i in range(6):
+            for i in range(self.N):
                 if abs(meas[i] - self.q[n][i]) > allowed[i]:
                     self.fault = (f"{n} arm joint {i + 1} is {abs(meas[i] - self.q[n][i]):.2f} rad from its command "
                                   f"(allowed {allowed[i]:.2f} at its recent speed): both arms stopped where they are; Enter clears it")
                     for m in self.arms:  # stop where they are
-                        self.q[m][:6] = list(self.pair.joints(m))[:6]
+                        self.q[m][:self.N] = list(self.pair.joints(m))[:self.N]
                         self.engaged[m] = False
                     return
 

@@ -1,0 +1,71 @@
+# Bimanual NERO teleop
+
+The two AgileX NERO arms of the Nine Scale lab (PC tirth-ninescale), driven by the two Quest controllers the YAM
+way: the left hand drives the left arm, the right hand the right arm; hold the side grip to move, the index trigger
+closes the gripper. It is the YAM's teleop (`yam_teleop`, `yam_control`, `yam_limits`, the session, the recorder),
+unchanged except that the arms have 7 joints; only the arm layer and the setup are the NERO's own.
+
+**Status (2026-12-07): simulation only.** Step 1 of 3:
+
+1. simulated NERO arms, run on the NERO lab's PC (its arms and cameras are not touched): the feel in the headset;
+2. the lab's cameras in the headset (the D415's depth scene and the wrist cameras, as `YAM_STEREO=depth`), no arm motion;
+3. the real arms, through the lab's arm helper (RoboCore's `python/dev/nero_side.py`), someone at the e-stop.
+
+## Commands
+
+```
+scripts/teleop nero-sync     # install this checkout on the NERO PC (committed and pushed, as sync)
+scripts/teleop nero-setup    # once: the Python environment there (.venv-nero: MuJoCo as RoboCore's, mink, viser)
+scripts/teleop nero-sim      # simulated arms on the NERO PC: nothing moves. Watch them at http://127.0.0.1:18767/
+scripts/teleop stop          # from a second terminal: ends the session
+```
+
+Settings in `config/teleop_session.conf`: `NERO_LAB_HOST` (the PC as ssh reaches it from yours; required),
+`NERO_LAB_DIR`, `NERO_SPEED`, `NERO_SCALE`, and optionally `NERO_CELL`, `NERO_PY`, `NERO_SETUP_PY`. The headset
+settings are the YAM's (`YAM_HEADSET`, `YAM_CMD_HZ`, `OPERATOR_YAW`).
+
+Only one teleop program may have the arms and cameras: while a NERO session runs, the lab's RoboCore stack must not
+(and the reverse). The simulation uses neither.
+
+## The NERO's own parts
+
+| File | What |
+|---|---|
+| `scripts/nero_setup.py` | where the arms stand (RoboCore's `bench` frame), each arm's grasp-point box, the ready pose, the speed levels |
+| `scripts/nero_sim.py` | the simulated arms: RoboCore's compiled cell of the lab as the model (arms, grippers on their calibrated mounts, wrist cameras, desk, ext camera); mink IK with a light posture task for the 7th joint; the clearance model; the viser view |
+| `scripts/nero_sim_check.py` | the YAM's safety rules on the NERO model: PASS/FAIL per rule |
+| `yam_live.py --robot nero --cell ...` | the live program (the YAM's) with the NERO's parts |
+
+The world frame is RoboCore's `bench`: origin on the desk top midway between the bases, x toward the wall (where the
+arms work: their bases are turned 180 deg and they reach back over themselves), y toward the left arm, z up. You stand
+behind the arms facing the wall (`OPERATOR_YAW` 0).
+
+The model is RoboCore's compiled cell (`build/cell/<hash>/scene.xml`), read where the lab's RoboCore copy built it
+(`~/shamir-teleop` by default), so the lab's calibrations (gripper mounts, wrist cameras) carry over. Its collision
+shapes are RoboCore's; the desk is "the table" in every message, as on the YAM.
+
+## Speed levels
+
+| Level | Tool | Turn | Joints | Gripper | Gap kept | State |
+|---|---|---|---|---|---|---|
+| 5 | 5 cm/s | 15 deg/s | 0.35 rad/s | 1.0/s | 1 cm | for the real arms |
+| 7.5 | 7.5 cm/s | 22 deg/s | 0.35 rad/s | 1.0/s | 1 cm | for the real arms; the default |
+| 15 | 15 cm/s | 45 deg/s | 0.70 rad/s | 2.0/s | 1.5 cm | simulation only (the lab's helper walks the joints at 0.35 rad/s at most) |
+
+## Checks
+
+```
+.venv-nero/bin/python scripts/nero_sim_check.py --cell <robocore>/build/cell/<hash> --speed 7.5
+```
+
+2026-12-07, level 7.5, on linux1: all 15 rules pass (the YAM's, with the NERO's geometry); a control step for both
+arms 1.4 ms typical, 99.9% within 9.3 ms. The YAM's "slides past the other arm" scenario is left out: with the
+gripper pointing down each NERO reaches only about 0.45 m sideways, so the two grasp points barely meet in the middle.
+
+## Known limits
+
+- The NERO's reach is small: with the gripper pointing down it reaches the desk only 0.30-0.50 m from its base, and
+  nothing above about 0.3 m. Out of reach, the arm follows as far as it goes (the status says by how much).
+- The wall's instruments (roller mixer, racks) are not in the model: the grasp-point box stops at x 0.50 m, the
+  links are not kept off them.
+- The simulated arms put the joints straight at each command (no motor dynamics), as on the YAM.

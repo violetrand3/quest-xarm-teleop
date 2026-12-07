@@ -413,13 +413,14 @@ class SeparationTests(unittest.TestCase):
         return out
 
     def test_yam_does_not_import_xarm_code(self):
-        for f in (ROOT / "scripts").glob("yam_*.py"):
+        # the NERO's modules are built on the YAM's (docs/nero_teleop.md): the same rule
+        for f in [*(ROOT / "scripts").glob("yam_*.py"), *(ROOT / "scripts").glob("nero_*.py")]:
             self.assertFalse(self.imports(f) & self.XARM, f.name)
 
     def test_xarm_code_does_not_import_yam(self):
         for f in (ROOT / "scripts").glob("*.py"):
-            if not f.name.startswith("yam_"):
-                self.assertFalse({m for m in self.imports(f) if m.startswith("yam_")}, f.name)
+            if not f.name.startswith(("yam_", "nero_")):
+                self.assertFalse({m for m in self.imports(f) if m.startswith(("yam_", "nero_"))}, f.name)
 
     def test_control_modules_need_only_the_standard_library(self):
         ours = {f.stem for f in (ROOT / "scripts").glob("*.py")}

@@ -3,6 +3,10 @@
 default: no hardware) or REAL (--arms real: THE ARMS MOVE; needs --moves-real-arms and the operator's typed
 confirmation, and the bring-up's hardware file, see yam_real.py). Started by scripts/teleop yam-sim / yam-try.
 
+--robot nero: the same teleop on the Nine Scale lab's two AgileX NERO arms (7 joints each; docs/nero_teleop.md):
+nero_setup.py and nero_sim.py in place of yam_setup.py and yam_sim.py, the model from RoboCore's compiled cell of
+the lab (--cell). Started by scripts/teleop nero-sim. Simulation only so far.
+
 Runs in I2RT's environment (/home/dev/yam/i2rt/.venv/bin/python). Receives the Quest stream (protocol v2, the
 xArm teleop's sender, loopback only, through the operator's SSH tunnel), runs the bimanual teleop step (yam_teleop)
 at 50 Hz, and shows the arms in a browser page (viser, loopback only, through a second tunnel). Each hand: hold the
@@ -64,6 +68,8 @@ def take_arms_lock(path: Path = ARMS_LOCK):
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--robot", choices=("yam", "nero"), default="yam", help="which arms: the YAMs (default) or the NERO lab's")
+    ap.add_argument("--cell", type=Path, help="with --robot nero: RoboCore's compiled cell of the lab (build/cell/<hash>, with its scene.xml)")
     ap.add_argument("--arms", choices=("sim", "real"), default="sim")
     ap.add_argument("--moves-real-arms", action="store_true", help="with --arms real: the operator knows the arms will move")
     ap.add_argument("--human-confirmation", default="", help="with --arms real: what the operator typed at the go/no-go questions")
@@ -88,6 +94,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--link-log", type=Path, help="the receiver's packet log")
     a = ap.parse_args(argv)
     real = a.arms == "real"
+    nero = a.robot == "nero"
+    arms_setup, speeds, limits_for = ARMS, SPEEDS, limits_at  # the YAM's, or the NERO's below
+    if nero:
+        if real:
+            print("error: --robot nero runs the simulation only so far (--arms sim); nothing was opened", file=sys.stderr)
+            return 2
+        if a.cell is None:
+            print("error: --robot nero needs --cell (RoboCore's compiled cell of the lab, build/cell/<hash>)", file=sys.stderr)
+            return 2
+        from nero_setup import ARMS as arms_setup, READY, SPEEDS as speeds, limits_at as limits_for
     if not a.link_lost_exit_s:
         a.link_lost_exit_s = 10.0 if real else 60.0
     if not (0.1 <= a.scale <= 1.5 and -180 <= a.operator_yaw <= 180 and 100 <= a.input_fresh_ms <= 500 and a.duration >= 0
@@ -100,13 +116,14 @@ def main(argv: list[str] | None = None) -> int:
     if real and not (a.moves_real_arms and a.human_confirmation.strip()):
         print("error: --arms real needs --moves-real-arms and --human-confirmation (the operator's answers); nothing was opened", file=sys.stderr)
         return 2
-    banner = "YAM REAL ARMS (THE ARMS MOVE)" if real else "YAM SIMULATION (no hardware)"
+    robot = "NERO" if nero else "YAM"
+    banner = f"{robot} REAL ARMS (THE ARMS MOVE)" if real else f"{robot} SIMULATION (no hardware)"
 
-    speed = a.speed if a.speed is not None else (REAL_SPEED if real else 15)
-    if speed not in SPEEDS:
-        print(f"error: --speed {speed:g} is not a level ({', '.join(f'{s:g}' for s in SPEEDS)}); nothing was opened", file=sys.stderr)
+    speed = a.speed if a.speed is not None else (REAL_SPEED if real or nero else 15)
+    if speed not in speeds:
+        print(f"error: --speed {speed:g} is not a level ({', '.join(f'{s:g}' for s in speeds)}); nothing was opened", file=sys.stderr)
         return 2
-    lim = limits_at(speed)
+    lim = limits_for(speed)
     print(f"speed level {speed:g} cm/s: tool {lim.tool_speed:.3f} m/s, {math.degrees(lim.tool_rot_speed):.0f} deg/s, "
           f"joints {lim.joint_speed:g} rad/s, arms kept {lim.clearance * 100:.0f} cm apart; hand scale {a.scale:g}", flush=True)
     if real:
@@ -119,7 +136,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
 
         try:
-            pair = RealYamPair(ARMS, lim, a.hardware_file or HARDWARE_FILE, velocity_ff=not a.no_velocity_ff)
+            pair = RealYamPair(arms_setup, lim, a.hardware_file or HARDWARE_FILE, velocity_ff=not a.no_velocity_ff)
         except HardwareFileError as e:
             print(f"error: {e}; nothing was opened", file=sys.stderr)
             return 2
@@ -128,22 +145,36 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         grip_max = GRIP_REST_MAX
         print(f"{banner}: both arms enabled and holding where they are. Confirmation: {a.human_confirmation.strip()[:300]}", flush=True)
+    elif nero:
+        from nero_sim import SimNeroPair
+
+        try:
+            pair = SimNeroPair(arms_setup, lim, a.cell)
+        except (OSError, ValueError) as e:
+            print(f"error: {e}; nothing was opened", file=sys.stderr)
+            return 2
+        for n in pair.names:
+            pair.place(n, list(READY) + [1.0])
+        grip_max = None
     else:
         from yam_sim import SimYamPair
 
-        pair = SimYamPair(ARMS, lim)
+        pair = SimYamPair(arms_setup, lim)
         for n in pair.names:
             pair.place(n, WORK)
         grip_max = None
     rest = {n: pair.rest(n) for n in pair.names}
-    control = BimanualControl(pair, ARMS, lim)
+    control = BimanualControl(pair, arms_setup, lim)
     teleop = YamTeleop(control, a.scale, a.operator_yaw, a.input_fresh_ms)
     channel = BimanualChannel()
     server = DiagnosticServer(ChannelReceiverState(channel), a.port, a.link_log.open("x") if a.link_log else None,
                               decode_fn=pt.decode, proto_version=pt.PROTOCOL_VERSION, log_fields=log_fields)  # fmt: skip
     view = None
     try:
-        from yam_sim import SimView
+        if nero:
+            from nero_sim import SimView
+        else:
+            from yam_sim import SimView
 
         view = SimView(pair, a.view_port)
     except Exception as e:  # the view is a convenience; the arms do not depend on it
@@ -154,7 +185,7 @@ def main(argv: list[str] | None = None) -> int:
         from yam_recorder import YamEpisodeRecorder
 
         cams = dict(c.split("=", 1) for c in a.record_cam)
-        episodes = YamEpisodeRecorder(a.record_dir, {"tool": "yam_live", "arms": a.arms, "args": {k: str(v) for k, v in vars(a).items()},
+        episodes = YamEpisodeRecorder(a.record_dir, {"tool": "yam_live", "robot": a.robot, "arms": a.arms, "args": {k: str(v) for k, v in vars(a).items()},
                                                      "setup": {n: vars(x) for n, x in control.arms.items()}, "limits": vars(lim),
                                                      "rest_q": rest, "human_confirmation": a.human_confirmation},
                                       cams, None, a.record_min_free_gb, a.record_max_s, log=lambda m: print(m, flush=True))  # fmt: skip
@@ -168,12 +199,12 @@ def main(argv: list[str] | None = None) -> int:
         for h, r in reports.items():
             s = views[h].sample if views.get(h) is not None else None
             meas = pair.joints(h)
-            tool = pair.fk(h, meas[:6])
+            tool = pair.fk(h, meas[:control.N])
             tgt = control.limiter[h].target if control.engaged[h] else None
             arms[h] = {"clutch": r.clutch, "arm": r.arm, "q_cmd": [round(v, 5) for v in control.q[h]], "q_meas": [round(v, 5) for v in meas],
                        "tcp_p": [round(v, 5) for v in tool[0]], "tcp_q": [round(v, 6) for v in tool[1]],
                        "target_p": None if tgt is None else [round(v, 5) for v in tgt[0]], "target_q": None if tgt is None else [round(v, 6) for v in tgt[1]],
-                       "grip_cmd": round(control.q[h][6], 4), "trig": None if s is None else s.trigger, "squeeze": None if s is None else s.grip,
+                       "grip_cmd": round(control.q[h][control.N], 4), "trig": None if s is None else s.trigger, "squeeze": None if s is None else s.grip,
                        "hand_p": None if s is None or s.p_m is None else [round(v, 5) for v in s.p_m],
                        "hand_q": None if s is None or s.q_xyzw is None else [round(v, 6) for v in s.q_xyzw],
                        "input_age_ms": None if s is None else round((now - s.arrival_ns) / 1e6, 1), "notes": r.notes}  # fmt: skip
