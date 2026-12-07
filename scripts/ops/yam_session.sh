@@ -6,12 +6,17 @@
 # Ctrl-C ends it: the lab program lowers both arms to rest first. Enter acknowledges a latched hand problem.
 set -u
 P=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd); . "$P/config/teleop_session.conf" || exit 2
-[ "${YAM_ROBOT:-yam}" = nero ] && { LAB_HOST=$NERO_LAB_HOST; LAB_DIR=${NERO_LAB_DIR:-nero-teleop}; YAM_HEADSET=${NERO_HEADSET:-web}; YAM_RECORD_CAMS=${NERO_RECORD_CAMS:-rs_color,left_wrist,right_wrist}; }   # scripts/teleop nero-*: the NERO lab's PC; the cameras in the headset; what demos record
+ROBOT=YAM; ENDWAIT=120   # the robot's name in what is said; half-seconds to wait for the lab program's end
+# The settings file just read sets the YAM's speed and scale: a NERO session takes the NERO's again (as scripts/teleop
+# did for its questions; on 2026-12-07 a session confirmed at 15 cm/s ran at the YAM's 7.5; yam_live.py now also refuses
+# to run at other values than the confirmed ones)
+[ "${YAM_ROBOT:-yam}" = nero ] && { LAB_HOST=$NERO_LAB_HOST; LAB_DIR=${NERO_LAB_DIR:-nero-teleop}; YAM_HEADSET=${NERO_HEADSET:-web}; YAM_RECORD_CAMS=${NERO_RECORD_CAMS:-rs_color,left_wrist,right_wrist}
+                                   YAM_SPEED=${NERO_SPEED:-7.5}; YAM_SCALE=${NERO_SCALE:-${YAM_SCALE:-0.667}}; ROBOT=NERO; ENDWAIT=300; }   # scripts/teleop nero-*: the NERO lab's PC; the cameras in the headset; what demos record
 H=$LAB_HOST; D=${TELEOP_DATA_DIR:-$P/data/sessions}; R=$P/run; N=$1; CONF=${2:-}; REC=$([ "${3:-}" = rec ] && echo 1 || echo 0); L=$LAB_DIR/logs
 YAM_RECORD_CAMS=${YAM_RECORD_CAMS:-rs_color}   # cameras saved with every demo (settings): rs_color, rs_depth, left_wrist, right_wrist, zed
 if [ -n "$CONF" ]; then KIND="real arms"; ARMS="--arms real --moves-real-arms"; else KIND="simulation, no hardware"; ARMS="--arms sim"; fi
 # The NERO lab (scripts/teleop nero-*): the same session with yam_live.py --robot nero and RoboCore's cell of the lab
-[ "${YAM_ROBOT:-yam}" = nero ] && ARMS="$ARMS --robot nero --cell $YAM_CELL --helper-sock ${NERO_HELPER_SOCK:-~/shamir-teleop/run/piper.sock}"
+[ "${YAM_ROBOT:-yam}" = nero ] && ARMS="$ARMS --robot nero --cell $YAM_CELL --helper-sock ${NERO_HELPER_SOCK:-~/shamir-teleop/run/piper.sock} --nero-end ${NERO_END:-park}"
 LAB_PY=${YAM_PYTHON:-/home/dev/yam/i2rt/.venv/bin/python}   # I2RT's environment on the lab host
 LINK_PORT=18766; VIEW_PORT=18767                               # this PC; the lab program listens on 28766 / 28767
 . "$P/scripts/ops/local_mode.sh"; local_ports                  # at the lab host itself: no SSH, no tunnels, the programs' own ports
@@ -41,7 +46,7 @@ finish() {   # $1 = notstarted: the lab program exited at start-up, so there is 
     T=$(cat "$R/yam_tx.pid" 2>/dev/null); kill -INT "$T" 2>/dev/null
     T=$(cat "$R/yam_tunnel.pid" 2>/dev/null); ps -o args= -p "$T" 2>/dev/null | grep -q -- "-L 127.0.0.1:$LINK_PORT:" && kill "$T"
     ssh "${SSHO[@]}" "$H" "ps -o args= -p \$(cat ~/$L/yam_pid_$N 2>/dev/null) 2>/dev/null | grep -q yam_live.py" \
-      && msg "WARNING: the YAM program is still running on $H; look at the arms" || msg "The YAM program is not running; nothing was commanded."
+      && msg "WARNING: the $ROBOT program is still running on $H; look at the arms" || msg "The $ROBOT program is not running; nothing was commanded."
     T=$(cat "$R/yam_tail.pid" 2>/dev/null); kill "$T" 2>/dev/null; adb -s "$S" shell am force-stop org.questxarm.reader > /dev/null 2>&1
     [ "$WEB" = 1 ] && adb -s "$S" reverse --remove tcp:$WEB_PORT > /dev/null 2>&1
     return
@@ -54,8 +59,9 @@ finish() {   # $1 = notstarted: the lab program exited at start-up, so there is 
   T=$(cat "$R/yam_tx.pid" 2>/dev/null); kill -INT "$T" 2>/dev/null; for i in $(seq 1 40); do kill -0 "$T" 2>/dev/null || break; sleep 0.25; done
   sed -i "s/$S/[REDACTED]/g" "$D/yam_tx_$N.console.txt" 2>/dev/null
   T=$(cat "$R/yam_tunnel.pid" 2>/dev/null); ps -o args= -p "$T" 2>/dev/null | grep -q -- "-L 127.0.0.1:$LINK_PORT:" && kill "$T"
-  ssh "${SSHO[@]}" "$H" "for i in \$(seq 1 120); do grep -q '^{\"result\"\|^COULD NOT LOWER' ~/$L/yam_$N.console.txt && break; sleep 0.5; done; grep '^Both arms are at rest\|^COULD NOT LOWER\|^demos:\|^{\"result\"' ~/$L/yam_$N.console.txt" > "$D/yam_end_$N.txt" 2>&1
-  if grep -q '"at_rest": true' "$D/yam_end_$N.txt" && [ "${YAM_ROBOT:-yam}" = nero ] && [ -n "$CONF" ]; then msg "Both NERO arms are back at ready and hold there (still on): park them with tele.sh park left / right."
+  ssh "${SSHO[@]}" "$H" "for i in \$(seq 1 $ENDWAIT); do grep -q '^{\"result\"\|^COULD NOT LOWER' ~/$L/yam_$N.console.txt && break; sleep 0.5; done; grep '^Both arms are at rest\|^COULD NOT LOWER\|^demos:\|^{\"result\"' ~/$L/yam_$N.console.txt" > "$D/yam_end_$N.txt" 2>&1
+  if grep -q '"parked_off": true' "$D/yam_end_$N.txt"; then msg "Both NERO arms are parked at rest and switched off (the lab's helper still runs: the next session needs tele.sh on and goto ... ready)."
+  elif grep -q '"at_rest": true' "$D/yam_end_$N.txt" && [ "${YAM_ROBOT:-yam}" = nero ] && [ -n "$CONF" ]; then msg "Both NERO arms are back at ready and hold there (still on): park them with tele.sh park left / right."
   elif grep -q '"at_rest": true' "$D/yam_end_$N.txt"; then msg "Both arms are at rest and the program has ended."
   elif grep -q '^COULD NOT LOWER' "$D/yam_end_$N.txt" && [ "${YAM_ROBOT:-yam}" = nero ]; then
     msg "WARNING: $(grep -m1 '^COULD NOT LOWER' "$D/yam_end_$N.txt" | cut -c1-300)"
@@ -76,8 +82,8 @@ finish() {   # $1 = notstarted: the lab program exited at start-up, so there is 
   fi
 }
 
-msg "Starting the YAM program on $H ($KIND) ..."
-ssh "${SSHO[@]}" "$H" "test -x $LAB_PY" || { msg "I2RT's Python ($LAB_PY) is not on $H. Ending."; exit 2; }
+msg "Starting the $ROBOT program on $H ($KIND) ..."
+ssh "${SSHO[@]}" "$H" "test -x $LAB_PY" || { msg "$([ "$ROBOT" = NERO ] && echo "The NERO environment's Python" || echo "I2RT's Python") ($LAB_PY) is not on $H. Ending."; exit 2; }
 if [ -n "$CONF" ]; then scp -q "${SSHO[@]:1}" "$CONF" "$H:$L/confirm_$N.txt" || { msg "cannot copy the confirmation to $H. Ending."; exit 2; }
   ARMS="$ARMS --human-confirmation \"\$(tr '\n\"' '  ' < logs/confirm_$N.txt)\""; fi
 if [ "$REC" = 1 ]; then
@@ -104,7 +110,7 @@ ssh "${SSHO[@]}" "$H" "tail -n +1 $([ "$LOCAL" = 1 ] && echo "--pid=\$(cat ~/$L/
 echo $! > "$R/yam_tail.pid"
 for i in $(seq 1 120); do grep -q "Listening on\|Traceback\|^error" "$D/yam_$N.console.txt" 2>/dev/null && break; sleep 0.25; done
 if ! grep -q "Listening on" "$D/yam_$N.console.txt"; then
-  msg "NOT STARTED. The YAM program says: $(grep -v 'INFO' "$D/yam_$N.console.txt" | grep '^[A-Za-z]*Error\|^error' | tail -1 | cut -c1-300)"
+  msg "NOT STARTED. The $ROBOT program says: $(grep -v 'INFO' "$D/yam_$N.console.txt" | grep '^[A-Za-z]*Error\|^error' | tail -1 | cut -c1-300)"
   finish notstarted; exit 3
 fi
 # Ctrl-C reaches every process of the session; only the main one ends it (a $(...) subshell just exits). During the
@@ -151,13 +157,15 @@ IN_LOOP=1
 while true; do
   [ "$STOP" = 1 ] && end_now
   if grep -q '^ENDING:\|^{"result"' "$D/yam_$N.console.txt" 2>/dev/null; then
-    msg "The YAM program is ending by itself: $(sed -n 's/^ENDING: //p' "$D/yam_$N.console.txt" | head -1)"; finish; exit 0
+    msg "The $ROBOT program is ending by itself: $(sed -n 's/^ENDING: //p' "$D/yam_$N.console.txt" | head -1)"; finish; exit 0
   fi
   if [ "$TTY" = 1 ]; then
     IFS= read -r -t 0.5 _ < /dev/tty && [ "$STOP" = 0 ] && { ssh "${SSHO[@]}" "$H" "kill -USR1 \$(cat ~/$L/yam_pid_$N)" && msg "Acknowledged."; }
     [ "$STOP" = 1 ] && end_now
   else sleep 0.5; fi
-  line=$(grep ' YAM \(SIMULATION\|REAL ARMS\)' "$D/yam_$N.console.txt" | tail -n 1 | sed 's/^ *[0-9.]*s YAM [^|]*| //')
+  # the lab program's status line names its robot (YAM or NERO): until 2026-12-07 only YAM lines were read, so a NERO
+  # session's headset said "starting" all along and this terminal never showed its states, demos' countdown or STOPPED
+  line=$(grep ' \(YAM\|NERO\) \(SIMULATION\|REAL ARMS\)' "$D/yam_$N.console.txt" | tail -n 1 | sed 's/^ *[0-9.]*s \(YAM\|NERO\) [^|]*| //')
   now=$(echo "$line" | sed 's/ \[[^]]*\]//g; s/ | ep=.*//')   # a line is shown when a hand's state changes, with its notes
   if [ "$REC" = 1 ]; then   # the recorder's own messages: started, SAVED, DISCARDED, NOT started
     eps=$(grep '^episode \|^EPISODE' "$D/yam_$N.console.txt"); k=$(printf '%s' "$eps" | grep -c .)

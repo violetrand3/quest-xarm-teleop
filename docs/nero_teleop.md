@@ -50,11 +50,21 @@ discards it; the demos are in ~/nero-teleop/episodes/<session>/ on the lab PC (c
 
 - When the helper stops an arm, both arms stop here too (latched, its reason on the status line). Look at the arm;
   on the lab PC `tele.sh clear <arm>` and `tele.sh on <arm>`; then Enter in the session's terminal re-engages.
-- Ending (Ctrl-C, scripts/teleop stop, the link lost, a fault): both arms go back to ready and hold there, switched on.
-  Then park them on the lab PC: `tele.sh park left`, `tele.sh park right`, `tele.sh stop`. Never switch the power off
-  to stop them: the joints do not hold without it.
+- Ending (Ctrl-C, scripts/teleop stop, the link lost, a fault): both arms go back to ready, then the lab's helper folds
+  them into their rest pose at its own parking speed (10 deg/s, about 15 s) and switches their motors off, as
+  `tele.sh park` does: the session says "parked at rest and switched off". The helper keeps running, so the next
+  session needs only `tele.sh on <arm>` and `tele.sh goto <arm> ready`. `NERO_END=ready` in the settings keeps the
+  old ending (both arms hold at ready, switched on; park them yourself). An arm that cannot be brought back or
+  folded holds where it is (the helper keeps it on): look at it, then `tele.sh park`. Never switch the power off to
+  stop them: the joints do not hold without it.
+- The headset and the terminal show the session's status line (each hand's state, the demo being recorded and, in
+  its last 30 s, `ENDS-IN-..s`): a demo is saved and closed after DEMO_MAX_MIN minutes (settings, 5; at most 15).
+  Until 2026-12-07 a NERO session showed "starting" there all along (only YAM lines were read).
+- The program runs at exactly the speed level and hand scale the operator confirmed, or refuses to start. Until
+  2026-12-07 a NERO session took the YAM's YAM_SPEED from the settings: a session confirmed at 15 ran at 7.5.
 - The tracking allowance (yam_control's: a joint further than 0.15 rad plus 0.5 s of its recent speed from its command
-  stops both arms) is a guess for the NERO: not yet measured on the arms.
+  stops both arms) is a guess for the NERO. Measured at 7.5 cm/s (2026-12-07, two sessions): the arms trail their
+  commands by 80-120 ms, median 0.5-1.5 deg, at most 5 deg.
 
 ## The cameras (step 2)
 

@@ -52,9 +52,13 @@ print(min((5, 10, 15, 20, 25, 30, 60), key=lambda v: abs(v - f)))' "$e/meta.json
     || { rm -f "$e/.depth_$c.mkv.part" "$e/.view_$c.mp4.part"; echo "$out: FAILED"; return 1; }
 }
 export -f one depth
-ls episode_[0-9][0-9][0-9][0-9]/cam_*.mjpeg episode_[0-9][0-9][0-9][0-9]/cam_*.pngs > /dev/null 2>&1 || { echo "no camera recordings in $PWD"; exit 0; }
+# Any recording at all: ls fails when one of its names matches nothing, so each kind is asked on its own (until
+# 2026-12-07 both were asked in one ls: a session with pictures but no depth, as every NERO session, made no videos)
+{ ls episode_[0-9][0-9][0-9][0-9]/cam_*.mjpeg || ls episode_[0-9][0-9][0-9][0-9]/cam_*.pngs; } > /dev/null 2>&1 || { echo "no camera recordings in $PWD"; exit 0; }
 rc=0
-printf '%s\0' episode_[0-9][0-9][0-9][0-9]/cam_*.mjpeg | xargs -0 -n 1 -P 4 bash -c 'one "$1"' _ || rc=1
+if ls episode_[0-9][0-9][0-9][0-9]/cam_*.mjpeg > /dev/null 2>&1; then
+  printf '%s\0' episode_[0-9][0-9][0-9][0-9]/cam_*.mjpeg | xargs -0 -n 1 -P 4 bash -c 'one "$1"' _ || rc=1
+fi
 if ls episode_[0-9][0-9][0-9][0-9]/cam_*.pngs > /dev/null 2>&1; then
   printf '%s\0' episode_[0-9][0-9][0-9][0-9]/cam_*.pngs | xargs -0 -n 1 -P 4 bash -c 'depth "$1"' _ || rc=1
   # the lens of the depth picture, from the program that read the camera (it keeps it after the camera is let go)

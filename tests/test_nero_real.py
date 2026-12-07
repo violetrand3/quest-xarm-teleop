@@ -75,6 +75,30 @@ class RealNeroOnStandInArms(unittest.TestCase):
         finally:
             pair.close()
 
+    def test_park_all_folds_both_arms_into_rest_and_switches_them_off(self):
+        # the session's end on the real NERO (yam_live.py --nero-end park): from ready, the helper's own park
+        import nero_real
+        from nero_setup import ARMS, limits_at
+
+        nero_real.other_clients = lambda: []
+        for arm in ("left", "right"):
+            self.op("on", "--role", arm)
+            self.op("goto", "--role", arm, "--named", "ready")
+        time.sleep(8)
+        pair = nero_real.RealNeroPair(ARMS, limits_at(7.5), Path(CELL), self.sock, log=lambda m: None)
+        try:
+            self.assertEqual(pair.park_all(), "")
+            prog = pair.park_progress()
+            self.assertTrue(all(v.startswith("folding into rest") for v in prog.values()), prog)
+            t0 = time.monotonic()
+            while time.monotonic() - t0 < 60 and not all(v == "parked, motors off" for v in prog.values()):
+                time.sleep(0.5)
+                prog = pair.park_progress()
+            self.assertEqual(prog, {"left": "parked, motors off", "right": "parked, motors off"})
+            self.assertEqual({n: a["phase"] for n, a in pair._read(fresh=True).items()}, {"left": "ready", "right": "ready"})
+        finally:
+            pair.close()
+
 
 if __name__ == "__main__":
     unittest.main()

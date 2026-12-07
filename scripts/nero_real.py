@@ -22,6 +22,7 @@ helper on the same arms.
 from __future__ import annotations
 
 import json
+import math
 import os
 import socket
 import threading
@@ -184,6 +185,35 @@ class RealNeroPair(SimNeroPair):
                 return f"engaging the {n} arm: {r['error']}"
         self._read(fresh=True)
         return ""
+
+    def park_all(self) -> str:
+        """Both arms into their rest poses by the lab's helper (its `park`, as `tele.sh park`: at its own slow parking
+        speed, then motors off). Returns why not, or ''. The helper stops following this program's targets."""
+        errs = []
+        self._park_goal: dict[str, list[float]] = {}
+        for n in self.names:
+            r = self.link.ask({"op": "park", "role": n})
+            if r.get("error"):
+                errs.append(f"{n} arm: {r['error']}")
+            else:
+                self._park_goal[n] = list(r.get("goal") or [])
+        return "; ".join(errs)
+
+    def park_progress(self) -> dict[str, str]:
+        """{arm: 'parked, motors off' | 'fault: <why>' | 'folding into rest, <deg> to go'} from the helper, now."""
+        out = {}
+        for n, a in self._read(fresh=True).items():
+            if n not in self.names:
+                continue
+            if a.get("fault"):
+                out[n] = f"fault: {a['fault']}"
+            elif not a.get("motion"):
+                out[n] = "parked, motors off"
+            else:
+                goal = getattr(self, "_park_goal", {}).get(n) or []
+                togo = max((abs(q - g) for q, g in zip(a.get("q", []), goal)), default=None)
+                out[n] = "folding into rest" + (f", {math.degrees(togo):.0f} deg to go" if togo is not None else "")
+        return out
 
     def helper_faults(self) -> dict[str, str]:
         """{arm: why} for every arm the helper has stopped (its watchdogs), or that is no longer engaged."""

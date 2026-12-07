@@ -36,7 +36,9 @@ P=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)   # this checkout, wherever
 # The NERO lab (docs/nero_teleop.md) has its own PC and its own installed copy: every nero-* command runs against them,
 # with the YAM's session (scripts/ops/yam_session.sh) and live program (yam_live.py --robot nero).
 CAM_PY=python3; CAM_ENV=""; RGBD_EXTRA=""   # the camera programs' Python on the lab host (the NERO's: its own environment) and their PATH
+RN=YAM   # the robot's name in what is said (NERO for the nero-* commands)
 NERO=0; case "${1:-}" in nero-*) NERO=1;; stop) case "$(cat "$P/run/current_yam_session" 2>/dev/null)" in nero*) NERO=1;; esac;; esac   # stop: a NERO session's on the NERO PC
+[ "$NERO" = 1 ] && RN=NERO
 case "$NERO" in 1)
   [ -n "${NERO_LAB_HOST:-}" ] || { echo "STOP: set NERO_LAB_HOST in config/teleop_session.conf (the NERO lab's PC as ssh reaches it, e.g. user@its-address)" >&2; exit 2; }
   LAB_HOST=$NERO_LAB_HOST; LAB_DIR=${NERO_LAB_DIR:-nero-teleop}
@@ -206,7 +208,7 @@ yam_free() {   # one YAM program at a time on the lab host (yam_live.py also loc
   else
     case "${YAM_SPEED:-7.5}" in 7.5|15|30|50) ;; *) die "YAM_SPEED=${YAM_SPEED} in the settings is not a speed level (7.5, 15, 30 or 50 cm/s)";; esac
   fi
-  lab "pgrep -f '[s]cripts/yam_live.py' > /dev/null" && die "a YAM session is already running on the lab host (maybe someone else's): it must end first (scripts/teleop status shows it)"
+  lab "pgrep -f '[s]cripts/yam_live.py' > /dev/null" && die "a $RN session is already running on the lab host (maybe someone else's): it must end first (scripts/teleop status shows it)"
   return 0; }
 lab_version() { lab "cat ~/$LAB_DIR/SYNCED_FROM.txt 2>/dev/null"; }   # e.g. "452b17c 2026-11-02, installed by dev@pc on ..."
 lab_same_as() {   # the lab-side programs on the lab host are exactly those of commit $1
@@ -364,10 +366,10 @@ ensure_usb_cams() {   # the YAM cameras' on-demand server on the lab host, with 
   for c in $YAM_CAM_CTRLS; do want="$want --ctrl $c"; done
   [ "$CAM_FPS" = 15 ] || want="$want --out-fps $CAM_FPS"   # the webcams give 30; the server passes on at most this many
   lab "pgrep -af '[l]ab_usb_cams.py' | grep -qF -- '$want'" && return 0
-  echo "starting the YAM cameras on the lab host (each is opened only while it is watched)"
+  echo "starting the $RN cameras on the lab host (each is opened only while it is watched)"
   lab "pkill -f '[l]ab_usb_cams.py --port $YAM_USB_PORT '; sleep 0.5; true"   # its own call: the next one names the program, and pkill -f must not match its own shell
   lab "cd ~/$LAB_DIR && mkdir -p logs && ($CAM_ENV nohup setsid $CAM_PY -u scripts/lab_usb_cams.py $want > logs/usb_cams_\$(date +%H%M%S).log 2>&1 < /dev/null &); sleep 1.5; ss -ltn | grep -q '127.0.0.1:$YAM_USB_PORT '" \
-    || die "the YAM cameras did not start on the lab host"
+    || die "the $RN cameras did not start on the lab host"
 }
 ensure_rgbd() {   # YAM_STEREO=depth: the RealSense colour-and-depth server on the lab host (it too opens the camera only while watched)
   case "${YAM_STEREO:-}" in depth|depth2) ;; *) return 0;; esac
@@ -532,7 +534,7 @@ case "${1:-}" in
     # headset has no place for it). While a session runs its view is kept as it is: changing it would restart it.
     ALL_VIEWS=$YAM_VIEWS
     case "$YAM_VIEWS" in *"$U/zed"*|*rgbd2=*) ;; *)
-      if lab "pgrep -f '[s]cripts/yam_live.py' > /dev/null"; then echo "a YAM session is running: showing its cameras only (the ZED is added when no session runs)"
+      if lab "pgrep -f '[s]cripts/yam_live.py' > /dev/null"; then echo "a $RN session is running: showing its cameras only (the ZED is added when no session runs)"
       else ALL_VIEWS="$YAM_VIEWS,zed=$U/zed"; fi;;
     esac
     case "$ALL_VIEWS" in *"zed=$U/zed"*) ALL_ARGS="$YAM_VIEW_ARGS --left-half zed";; *) ALL_ARGS=$YAM_VIEW_ARGS;; esac   # the ZED gives both eyes: show one
@@ -544,7 +546,7 @@ case "${1:-}" in
   stop) n=$(cat "$R/current_session" 2>/dev/null); y=$(cat "$R/current_yam_session" 2>/dev/null)
         [ -n "$n$y" ] || die "no session name known"
         [ -n "$n" ] && lab "kill -INT \$(cat ~/$L/pid_$n 2>/dev/null) 2>/dev/null && echo 'stop sent to the lab program of $n; it parks the arm (software stop, not the physical stop)' || echo 'no running xArm lab program ($n)'"
-        [ -n "$y" ] && lab "p=\$(cat ~/$L/yam_pid_$y 2>/dev/null); ps -o args= -p \"\$p\" 2>/dev/null | grep -q yam_live.py && kill -INT \$p && echo 'stop sent to the YAM program of $y: it lowers both arms to rest (software stop, not the e-stop); if it already could not lower them, this lets them go (they drop)' || echo 'no running YAM program ($y)'";;
+        [ -n "$y" ] && lab "p=\$(cat ~/$L/yam_pid_$y 2>/dev/null); ps -o args= -p \"\$p\" 2>/dev/null | grep -q yam_live.py && kill -INT \$p && echo 'stop sent to the $RN program of $y: $([ "$RN" = NERO ] && echo "it brings both arms back to ready and has the lab's helper park them (software stop, not the e-stop); the helper keeps holding an arm that cannot be lowered" || echo "it lowers both arms to rest (software stop, not the e-stop); if it already could not lower them, this lets them go (they drop)")' || echo 'no running $RN program ($y)'";;
   yam-sim)   # simulation only: no arm moves
     LAB_STARTS=$YAM_STARTS; lab_check; yam_free
     ps -eo args | grep -q '[b]ash .*teleop_live_session' && die "an xArm session is running on this PC; end it first"
@@ -656,14 +658,21 @@ $pre"
     echo
     [ "$1" = nero-record ] && echo && echo "Demos are recorded on the NERO PC (episodes/<session>/): right thumb A starts one and saves it, B discards it."
     echo "THE NERO ARMS WILL MOVE: both arms, at speed level ${YAM_SPEED:-7.5} (the tool at most ${YAM_SPEED:-7.5} cm/s, every joint at most $([ "${YAM_SPEED:-7.5}" = 15 ] && echo 40 || echo 20) deg/s), hand scale ${YAM_SCALE:-0.667}, until Ctrl-C."
-    echo "Ending (Ctrl-C, scripts/teleop stop, a lost connection, a fault) brings both arms back to ready; they stay switched on and hold."
+    if [ "${NERO_END:-park}" = park ]; then
+      END_SAYS="Ending (Ctrl-C, scripts/teleop stop, a lost connection, a fault) brings both arms back to ready, then the lab's helper folds them into rest (10 deg/s) and switches them off, as tele.sh park does."
+      AFTER="someone stays at the arms until the session says both are parked"
+    else
+      END_SAYS="Ending (Ctrl-C, scripts/teleop stop, a lost connection, a fault) brings both arms back to ready; they stay switched on and hold (NERO_END=ready)."
+      AFTER="after the session someone parks both arms with tele.sh park left / right (never by switching the power off)"
+    fi
+    echo "$END_SAYS"
     echo "The lab's helper stops an arm on its own (and it holds) if it falls behind, loses feedback or leaves its box. All of this must be true:"
     echo "  - someone is at the arms RIGHT NOW, agrees, and has the e-stop in reach"
     echo "  - both arms are switched on and at ready (tele.sh on / goto ... ready), and the desk around them is clear"
     echo "  - nothing else will command the NERO arms (RoboCore's stack is down: tele.sh down; no other session or agent)"
     echo "  - you face the wall, the way the arms work; both controllers are on"
-    echo "  - after the session someone parks both arms with tele.sh park left / right (never by switching the power off)"
-    CONFIRM_TEXT="Operator $(id -un)@$(hostname -s) at the terminal prompt of scripts/teleop $1 on $(date '+%Y-%m-%d %H:%M:%S %Z'): both real NERO arms through the lab's arm helper, speed level ${YAM_SPEED:-7.5} cm/s, hand scale ${YAM_SCALE:-0.667}, until Ctrl-C. Shown as conditions that must all be true: someone is at the arms right now, agrees, and has the e-stop in reach; both arms are switched on and at ready and the desk around them is clear; nothing else will command the NERO arms (RoboCore's stack is down); the operator faces the wall, both controllers on; after the session someone parks both arms with tele.sh."
+    echo "  - $AFTER"
+    CONFIRM_TEXT="Operator $(id -un)@$(hostname -s) at the terminal prompt of scripts/teleop $1 on $(date '+%Y-%m-%d %H:%M:%S %Z'): both real NERO arms through the lab's arm helper, speed level ${YAM_SPEED:-7.5} cm/s, hand scale ${YAM_SCALE:-0.667}, until Ctrl-C. Shown as conditions that must all be true: someone is at the arms right now, agrees, and has the e-stop in reach; both arms are switched on and at ready and the desk around them is clear; nothing else will command the NERO arms (RoboCore's stack is down); the operator faces the wall, both controllers on; $AFTER. $END_SAYS"
     ask_yes "Is all of this true? Start?"
     if [ "${NERO_CAMERAS:-1}" = 1 ]; then
       rig_status; RELOAD=0; ensure_usb_cams; ensure_rgbd; ensure_cameras 21600 "$YAM_VIEWS" "$YAM_VIEW_ARGS"; echo "Camera view: $URL$([ "$RELOAD" = 1 ] && echo '   (restarted: reload the page)')"

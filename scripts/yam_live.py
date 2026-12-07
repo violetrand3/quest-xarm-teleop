@@ -32,6 +32,7 @@ import fcntl
 import json
 import math
 import os
+import re
 import signal
 import sys
 import threading
@@ -54,6 +55,7 @@ PORT, VIEW_PORT = 28766, 28767  # loopback on the lab host; not the xArm teleop'
 REAL_SPEED = 7.5  # cm/s, the real arms' default speed level (yam_setup.SPEEDS); the simulation's is 15
 ARMS_LOCK = Path("/tmp/yam_real_arms.lock")  # held while this program has the real arms open (any copy, any session)
 NERO_LOCK = Path("/tmp/nero_real_arms.lock")  # the same for the NERO arms
+FOLD_TIMEOUT_S = 90.0  # s, the real NERO arms' fold from ready into rest by the lab's helper (about 15 s at its 10 deg/s)
 
 
 def take_arms_lock(path: Path = ARMS_LOCK):
@@ -90,6 +92,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--link-lost-exit-s", type=float, default=0.0, help="end after this long without the operator's PC (default: 60 sim, 10 real)")
     ap.add_argument("--park-speed", type=float, default=0.3, help="joint speed while lowering to rest, rad/s")
     ap.add_argument("--park-timeout-s", type=float, default=40.0)
+    ap.add_argument("--nero-end", choices=("park", "ready"), default="park",
+                    help="real NERO arms, once back at ready: park (the lab's helper folds them into rest and switches them off, "
+                         "as the YAM ends at rest) or ready (they stay on and hold at ready)")
     ap.add_argument("--record-dir", type=Path, help="record demos here (thumb A starts / saves, B discards); needs --record-cam")
     ap.add_argument("--record-cam", action="append", default=[], help="NAME=http://127.0.0.1:<port>/<path>: a camera saved with every demo")
     ap.add_argument("--record-max-s", type=float, default=300.0, help="a demo still recording after this long is saved and closed")
@@ -128,6 +133,13 @@ def main(argv: list[str] | None = None) -> int:
     if speed not in speeds:
         print(f"error: --speed {speed:g} is not a level ({', '.join(f'{s:g}' for s in speeds)}); nothing was opened", file=sys.stderr)
         return 2
+    # What the operator confirmed is what runs: a speed level and hand scale named in the confirmation must be these
+    # (2026-12-07: a NERO session confirmed at 15 cm/s ran at 7.5, the session script having taken the YAM's speed)
+    for what, rx, have in (("speed level", r"speed level ([0-9.]+) cm/s", speed), ("hand scale", r"hand scale ([0-9.]+)", a.scale)):
+        m = re.search(rx, a.human_confirmation or "")
+        if m and abs(float(m.group(1).rstrip(".")) - have) > 1e-6:
+            print(f"error: the operator confirmed {what} {m.group(1).rstrip('.')}, but this program was started with {have:g}; nothing was opened", file=sys.stderr)
+            return 2
     lim = limits_for(speed)
     print(f"speed level {speed:g} cm/s: tool {lim.tool_speed:.3f} m/s, {math.degrees(lim.tool_rot_speed):.0f} deg/s, "
           f"joints {lim.joint_speed:g} rad/s, arms kept {lim.clearance * 100:.0f} cm apart; hand scale {a.scale:g}", flush=True)
@@ -285,6 +297,8 @@ def main(argv: list[str] | None = None) -> int:
                         log.write(json.dumps({"t": round((now - start) / 1e9, 3), "parking": said, "q": control.q}) + "\n")
                     if done:
                         phase[0] = "parked"
+                elif phase[0] in ("folding", "folded"):
+                    pass  # the lab's helper has the real NERO arms: its park folds them into rest, then switches them off
                 else:  # parked or holding: the arms keep their last command
                     for n in pair.names:
                         pair.command(n, control.q[n])
@@ -316,7 +330,7 @@ def main(argv: list[str] | None = None) -> int:
     for th in threads:
         th.start()
     print(f"{banner}. Listening on 127.0.0.1:{server.port}; view on 127.0.0.1:{a.view_port}. Left hand -> left arm, right hand -> right arm.", flush=True)
-    last_link, park_t0, warned = 0.0, None, 0
+    last_link, park_t0, warned, fold_t0 = 0.0, None, 0, 0.0
     while True:
         closing.wait(0.5)
         t = (time.monotonic_ns() - start) / 1e9
@@ -365,6 +379,33 @@ def main(argv: list[str] | None = None) -> int:
             if max(off.values()) > 0.05:
                 last["park"] = {n: (f"{math.degrees(d):.0f} deg from ready (measured)" if d > 0.05 else "at ready") for n, d in off.items()}
                 phase[0] = "holding"
+        if phase[0] == "parked" and real and nero and a.nero_end == "park":
+            # As the YAM ends at rest: from ready, the lab's helper folds each arm into its rest pose at its own slow
+            # parking speed (NERO_PARK_VMAX, 10 deg/s), as `tele.sh park` does, and switches its motors off there.
+            e = pair.park_all()
+            if e:
+                last["park"] = {"helper": f"its park was refused: {e}"}
+                phase[0] = "holding"
+            else:
+                phase[0], fold_t0 = "folding", t
+                print("Both arms are at ready; the lab's helper now folds them into rest (slowly) and switches them off ...", flush=True)
+        if phase[0] == "folding":
+            try:
+                prog = pair.park_progress()
+            except Exception as e:  # noqa: BLE001
+                prog = {"helper": f"does not answer ({type(e).__name__}: {e})"[:200]}
+            last["park"] = prog
+            print(f"{t:7.1f}s {banner} | LOWERING | " + " | ".join(f"{n}: {s}" for n, s in prog.items()), flush=True)
+            if set(prog) == set(pair.names) and all(s == "parked, motors off" for s in prog.values()):
+                phase[0] = "folded"
+            elif set(prog) != set(pair.names) or any(s.startswith("fault") for s in prog.values()):
+                phase[0] = "holding"
+            elif t - fold_t0 > FOLD_TIMEOUT_S:
+                last["park"] = {**prog, "time": f"not parked after {FOLD_TIMEOUT_S:g} s"}
+                phase[0] = "holding"
+        if phase[0] == "folded":
+            print("Both arms are at rest: parked by the lab's helper, motors off.", flush=True)
+            break
         if phase[0] == "parked":
             print("Both arms are at rest.", flush=True)
             break
@@ -374,7 +415,7 @@ def main(argv: list[str] | None = None) -> int:
                 stops[0] = 1
                 print("COULD NOT LOWER BOTH ARMS TO REST: " + " | ".join(f"{n}: {s}" for n, s in last["park"].items())
                       + (". They are held where they are. Stop again (Ctrl-C) to let them go: THEY WILL DROP." if real and not nero else
-                         ". They hold where they are (the lab's helper keeps them on): park them with tele.sh." if real else ""), flush=True)  # fmt: skip
+                         ". They hold where they are (the lab's helper keeps them on, or stopped them): look at them, then park them with tele.sh." if real else ""), flush=True)  # fmt: skip
             if not real or nero or stops[0] > 1:
                 break
     closing.set()
@@ -390,7 +431,8 @@ def main(argv: list[str] | None = None) -> int:
               + (f"; RECORDING ERROR: {rec_end['error']}" if rec_end.get("error") else ""), flush=True)
     if log:
         log.close()
-    print(json.dumps({"result": "stopped", "arms": a.arms, "steps": last["steps"], "ended_by": ended[0], "at_rest": phase[0] == "parked"}), flush=True)
+    print(json.dumps({"result": "stopped", "arms": a.arms, "steps": last["steps"], "ended_by": ended[0], "at_rest": phase[0] in ("parked", "folded"),
+                      "parked_off": phase[0] == "folded"}), flush=True)
     return 0
 
 
