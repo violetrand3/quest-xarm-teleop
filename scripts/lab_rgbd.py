@@ -193,10 +193,11 @@ class Source(threading.Thread):
     """The camera: open while any view is watched."""
 
     def __init__(self, size: tuple[int, int], depth_size: tuple[int, int], fps: int, out_width: int, color_width: int, quality: int,
-                 fill: bool = True, power_line: int = 0, wb: float = 0.0):  # fmt: skip
+                 fill: bool = True, power_line: int = 0, wb: float = 0.0, exposure_ms: float = 0.0, gain: float = -1.0):  # fmt: skip
         super().__init__(daemon=True)
         self.fill = fill
         self.power_line, self.wb = power_line, wb  # the colour sensor's mains frequency (Hz, 0: the camera's own) and white balance (K, 0: automatic)
+        self.exposure_ms, self.gain = exposure_ms, gain  # the colour sensor's fixed exposure, ms (0: automatic), and its gain (< 0: as it is)
         self.size, self.depth_size, self.fps = size, depth_size, fps
         self.out_width, self.color_width, self.quality = out_width, color_width, quality
         self.cv = threading.Condition()
@@ -223,6 +224,14 @@ class Source(threading.Thread):
         if self.wb and cs.supports(rs.option.white_balance):
             cs.set_option(rs.option.enable_auto_white_balance, 0)
             cs.set_option(rs.option.white_balance, float(self.wb))
+        # A fixed exposure of a whole number of the lights' flicker cycles (10 ms at 50 Hz) shows no bands, whatever the
+        # automatic exposure does with the mains setting (the D415's ignored it: bands remained). The colour sensor's
+        # exposure is in units of 0.1 ms (its 60 Hz default 166 is 16.6 ms).
+        if self.exposure_ms and cs.supports(rs.option.exposure):
+            cs.set_option(rs.option.enable_auto_exposure, 0)
+            cs.set_option(rs.option.exposure, float(round(self.exposure_ms * 10)))
+        if self.gain >= 0 and cs.supports(rs.option.gain):
+            cs.set_option(rs.option.gain, float(self.gain))
 
     def run(self) -> None:
         import cv2
@@ -333,6 +342,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-fill", action="store_true", help="leave the places with no measured distance empty (holes in the scene)")
     ap.add_argument("--power-line", type=int, choices=(0, 50, 60), default=0, help="the lights' mains frequency, Hz (0: the camera's own setting)")
     ap.add_argument("--wb", type=float, default=0.0, help="fixed white balance, K (0: automatic)")
+    ap.add_argument("--exposure-ms", type=float, default=0.0, help="fixed exposure of the colour sensor, ms (0: automatic); 10 or 20 under 50 Hz lights")
+    ap.add_argument("--gain", type=float, default=-1.0, help="the colour sensor's gain with a fixed exposure (-1: as it is)")
     ap.add_argument("--zed", action="store_true", help="serve the ZED 2i instead: /stream/rgbd2 (its left eye | distance)")
     ap.add_argument("--describe", action="store_true", help="print the lens data and the tilt as JSON and exit")
     ap.add_argument("--duration", type=float, help="exit after this many seconds")
@@ -345,7 +356,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.zed:
         src: Any = ZedSource(args.fps, args.out_width, args.quality)
     else:
-        src = Source(size, dsize, args.fps, args.out_width, args.color_width, args.quality, not args.no_fill, args.power_line, args.wb)  # type: ignore[arg-type]
+        src = Source(size, dsize, args.fps, args.out_width, args.color_width, args.quality, not args.no_fill, args.power_line, args.wb, args.exposure_ms, args.gain)  # type: ignore[arg-type]
     srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(src.views))  # type: ignore[arg-type]
     srv.daemon_threads = True
     print(f"{'ZED' if args.zed else 'RealSense'} colour and depth (on demand) on 127.0.0.1:{args.port}: {list(src.views)}", flush=True)
