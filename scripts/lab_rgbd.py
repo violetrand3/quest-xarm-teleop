@@ -193,10 +193,10 @@ class Source(threading.Thread):
     """The camera: open while any view is watched."""
 
     def __init__(self, size: tuple[int, int], depth_size: tuple[int, int], fps: int, out_width: int, color_width: int, quality: int,
-                 fill: bool = True, power_line: int = 0, wb: float = 0.0, exposure_ms: float = 0.0, gain: float = -1.0):  # fmt: skip
+                 fill: bool = True, power_line: str = "keep", wb: float = 0.0, exposure_ms: float = 0.0, gain: float = -1.0):  # fmt: skip
         super().__init__(daemon=True)
         self.fill = fill
-        self.power_line, self.wb = power_line, wb  # the colour sensor's mains frequency (Hz, 0: the camera's own) and white balance (K, 0: automatic)
+        self.power_line, self.wb = power_line, wb  # the colour sensor's anti-flicker (keep, off, 50, 60, auto) and white balance (K, 0: automatic)
         self.exposure_ms, self.gain = exposure_ms, gain  # the colour sensor's fixed exposure, ms (0: automatic), and its gain (< 0: as it is)
         self.size, self.depth_size, self.fps = size, depth_size, fps
         self.out_width, self.color_width, self.quality = out_width, color_width, quality
@@ -219,8 +219,9 @@ class Source(threading.Thread):
             cs = dev.first_color_sensor()
         except RuntimeError:
             return
-        if self.power_line and cs.supports(rs.option.power_line_frequency):
-            cs.set_option(rs.option.power_line_frequency, {50: 1, 60: 2}[self.power_line])
+        # (with it on, the D415's automatic exposure stays at 10 ms or more: over-exposed in a bright, steady light)
+        if self.power_line != "keep" and cs.supports(rs.option.power_line_frequency):
+            cs.set_option(rs.option.power_line_frequency, {"off": 0, "50": 1, "60": 2, "auto": 3}[self.power_line])
         if self.wb and cs.supports(rs.option.white_balance):
             cs.set_option(rs.option.enable_auto_white_balance, 0)
             cs.set_option(rs.option.white_balance, float(self.wb))
@@ -340,7 +341,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--color-width", type=int, default=960, help="width of the colour picture alone")
     ap.add_argument("--quality", type=int, default=90, help="JPEG quality of the colour | distance picture")
     ap.add_argument("--no-fill", action="store_true", help="leave the places with no measured distance empty (holes in the scene)")
-    ap.add_argument("--power-line", type=int, choices=(0, 50, 60), default=0, help="the lights' mains frequency, Hz (0: the camera's own setting)")
+    ap.add_argument("--power-line", choices=("keep", "off", "50", "60", "auto"), default="keep",
+                    help="the colour sensor's anti-flicker for lights on 50 or 60 Hz mains (keep: as the camera has it)")
     ap.add_argument("--wb", type=float, default=0.0, help="fixed white balance, K (0: automatic)")
     ap.add_argument("--exposure-ms", type=float, default=0.0, help="fixed exposure of the colour sensor, ms (0: automatic); 10 or 20 under 50 Hz lights")
     ap.add_argument("--gain", type=float, default=-1.0, help="the colour sensor's gain with a fixed exposure (-1: as it is)")
