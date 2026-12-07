@@ -193,9 +193,10 @@ class Source(threading.Thread):
     """The camera: open while any view is watched."""
 
     def __init__(self, size: tuple[int, int], depth_size: tuple[int, int], fps: int, out_width: int, color_width: int, quality: int,
-                 fill: bool = True, power_line: str = "keep", wb: float = 0.0, exposure_ms: float = 0.0, gain: float = -1.0):  # fmt: skip
+                 fill: bool = True, power_line: str = "keep", wb: float = 0.0, exposure_ms: float = 0.0, gain: float = -1.0, stabilize_light: bool = False):  # fmt: skip
         super().__init__(daemon=True)
         self.fill = fill
+        self.stabilize_light = stabilize_light
         self.power_line, self.wb = power_line, wb  # the colour sensor's anti-flicker (keep, off, 50, 60, auto) and white balance (K, 0: automatic)
         self.exposure_ms, self.gain = exposure_ms, gain  # the colour sensor's fixed exposure, ms (0: automatic), and its gain (< 0: as it is)
         self.size, self.depth_size, self.fps = size, depth_size, fps
@@ -204,6 +205,9 @@ class Source(threading.Thread):
         self.starts = self.failures = 0
         self.note = "not opened yet"
         self.views = {"rgbd": View(self), "rs_color": View(self), "rs_depth": View(self)}
+        self.views["rs_color_unfiltered"] = View(self)
+        self.views["rs_ir"] = View(self)
+        self.views["rs_color_ir"] = View(self)
         self.views["rs_depth"].info = None  # the lens of the picture rs_depth serves, once the camera has been opened (in /stats)
         self.start()
 
@@ -249,16 +253,36 @@ class Source(threading.Thread):
                 while not any(v.clients for v in self.views.values()):
                     self.cv.wait(timeout=1.0)
             self.starts += 1
+            infrared_settings = None
             pipe, got = rs.pipeline(), 0
             try:
                 cfg = rs.config()
                 cfg.enable_stream(rs.stream.color, w, h, rs.format.bgr8, self.fps)
                 cfg.enable_stream(rs.stream.depth, self.depth_size[0], self.depth_size[1], rs.format.z16, self.fps)
+                cfg.enable_stream(rs.stream.infrared, 1, self.depth_size[0], self.depth_size[1], rs.format.y8, self.fps)
                 prof = pipe.start(cfg)
-                scale = prof.get_device().first_depth_sensor().get_depth_scale()
+                stereo = prof.get_device().first_depth_sensor()
+                scale = stereo.get_depth_scale()
+                infrared_settings = None
+                infrared_options = (rs.option.enable_auto_exposure, rs.option.exposure, rs.option.gain)
+                def restore_infrared():
+                    nonlocal infrared_settings
+                    if infrared_settings is not None:
+                        auto, exposure, gain = infrared_settings
+                        stereo.set_option(rs.option.exposure, exposure)
+                        stereo.set_option(rs.option.gain, gain)
+                        stereo.set_option(rs.option.enable_auto_exposure, auto)
+                        infrared_settings = None
                 self._colour_options(prof.get_device(), rs)
+                light_filter = None
+                if self.stabilize_light:
+                    from main_light_filter import MainLightFilter
+                    light_filter = MainLightFilter()
                 small_size = (self.color_width, self.color_width * h // w)
                 self.views["rs_depth"].info = depth_info(prof.get_stream(rs.stream.color).as_video_stream_profile().get_intrinsics(), small_size)
+                ir_projector = rs.pointcloud()
+                ir_plane_map = None
+                ir_offset = None
                 align = rs.align(rs.stream.color)  # the distance of every COLOUR pixel
                 # Where the sensor measured nothing (beside every object: one of its two eyes cannot see there; shiny
                 # and black parts) the page would show a hole. Keep the last measurement of a point that flickers,
@@ -267,7 +291,21 @@ class Source(threading.Thread):
                 steady.set_option(rs.option.holes_fill, 2)  # a point with no reading keeps its last one only if 2 of the last 3 pictures had one: a moving arm leaves no trail
                 half = (self.out_width // 2, self.out_width // 2 * h // w)
                 while self.wanted():
-                    f = align.process(pipe.wait_for_frames(2000))
+                    if self.views["rs_ir"].wanted() or self.views["rs_color_ir"].wanted():
+                        if infrared_settings is None:
+                            infrared_settings = tuple(stereo.get_option(k) for k in infrared_options)
+                            stereo.set_option(rs.option.enable_auto_exposure, 0)
+                            stereo.set_option(rs.option.gain, 16)
+                            stereo.set_option(rs.option.exposure, 10000)
+                    elif infrared_settings is not None:
+                        restore_infrared()
+                    source_frames = pipe.wait_for_frames(2000)
+                    if self.views["rs_ir"].wanted():
+                        ir = source_frames.get_infrared_frame(1)
+                        if ir:
+                            pixels = np.asanyarray(ir.get_data())
+                            self.views["rs_ir"].put(cv2.imencode(".jpg", pixels, [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes())
+                    f = align.process(source_frames)
                     c, d = f.get_color_frame(), f.get_depth_frame()
                     if not c or not d:
                         continue
@@ -275,6 +313,56 @@ class Source(threading.Thread):
                     if self.fill:
                         d = fill.process(steady.process(d))
                     color = np.asanyarray(c.get_data())
+                    if self.views["rs_color_unfiltered"].wanted():
+                        self.views["rs_color_unfiltered"].put(cv2.imencode(".jpg", color, [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes())
+                    if light_filter is not None:
+                        color = light_filter.apply(color)
+                    if self.views["rs_color_ir"].wanted():
+                        ir_frame = source_frames.get_infrared_frame(1)
+                        if ir_frame:
+                            ir_image = np.asanyarray(ir_frame.get_data())
+                            ir_projector.map_to(ir_frame)
+                            points = ir_projector.calculate(raw)
+                            uv = np.asanyarray(points.get_texture_coordinates()).view(np.float32).reshape(h,w,2)
+                            # Texture coordinates are pixel centers in the IR imager.
+                            uv = uv[::2, ::2]
+                            mh, mw = uv.shape[:2]
+                            xx = uv[:,:,0] * ir_image.shape[1] - 0.5
+                            yy = uv[:,:,1] * ir_image.shape[0] - 0.5
+                            valid = (np.asanyarray(raw.get_data())[::2,::2] > 0) & (xx >= 0) & (yy >= 0) & (xx < ir_image.shape[1]-1) & (yy < ir_image.shape[0]-1)
+                            # Give depth holes a stable projection. Switching luminance
+                            # sources when a depth pixel drops out makes static edges flash.
+                            grid_y, grid_x = np.mgrid[0:mh:8, 0:mw:8]
+                            good = valid[::8,::8]
+                            if ir_plane_map is None and np.count_nonzero(good) >= 32:
+                                src = np.column_stack((grid_x[good], grid_y[good])).astype(np.float32)
+                                dst = np.column_stack((xx[::8,::8][good], yy[::8,::8][good]))
+                                hom, _ = cv2.findHomography(src, dst, cv2.RANSAC, 1.5)
+                                if hom is not None:
+                                    gy, gx = np.indices((mh,mw), dtype=np.float32)
+                                    ir_plane_map = cv2.perspectiveTransform(np.dstack((gx,gy)), hom)
+                                    ir_offset = np.zeros((mh,mw,2), np.float32)
+                            if ir_plane_map is not None:
+                                measured = np.dstack((xx,yy)) - ir_plane_map
+                                accepted = valid & (np.abs(measured).max(axis=2)<50)
+                                cv2.accumulateWeighted(measured, ir_offset, 0.5, mask=accepted.astype(np.uint8))
+                                maps = ir_plane_map + ir_offset
+                                registered = cv2.remap(ir_image, maps, None, cv2.INTER_LINEAR,
+                                                       borderMode=cv2.BORDER_REPLICATE)
+                                weight = ((maps[:,:,0]>=0)&(maps[:,:,0]<ir_image.shape[1]-1)&
+                                          (maps[:,:,1]>=0)&(maps[:,:,1]<ir_image.shape[0]-1)).astype(np.float32)
+                            else:
+                                registered = cv2.remap(ir_image, xx, yy, cv2.INTER_LINEAR)
+                                weight = valid.astype(np.float32)
+                            registered = cv2.resize(registered, (w,h), interpolation=cv2.INTER_LINEAR)
+                            weight = cv2.resize(weight, (w,h), interpolation=cv2.INTER_LINEAR)
+                            ycc = cv2.cvtColor(color, cv2.COLOR_BGR2YCrCb)
+                            # Limit IR highlights and retain some visible fine detail.
+                            base = ycc[:,:,0].astype(np.float32)
+                            infrared_luma = 12.0 + 0.79 * registered
+                            ycc[:,:,0] = np.rint(base + 0.90*weight*(infrared_luma-base)).clip(0,255).astype(np.uint8)
+                            visible = cv2.cvtColor(ycc, cv2.COLOR_YCrCb2BGR)
+                            self.views["rs_color_ir"].put(cv2.imencode(".jpg",visible,[cv2.IMWRITE_JPEG_QUALITY,85])[1].tobytes())
                     got += 1
                     self.note = "running"
                     if self.views["rgbd"].wanted():
@@ -296,9 +384,13 @@ class Source(threading.Thread):
                 time.sleep(RETRY_S)
             finally:
                 try:
-                    pipe.stop()
-                except Exception:
-                    pass
+                    if infrared_settings is not None:
+                        restore_infrared()
+                finally:
+                    try:
+                        pipe.stop()
+                    except Exception:
+                        pass
 
 
 def describe(size: tuple[int, int], fps: int) -> dict[str, Any]:
@@ -348,6 +440,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--power-line", choices=("keep", "off", "50", "60", "auto"), default="keep",
                     help="the colour sensor's anti-flicker for lights on 50 or 60 Hz mains (keep: as the camera has it)")
     ap.add_argument("--wb", type=float, default=0.0, help="fixed white balance, K (0: automatic)")
+    ap.add_argument("--stabilize-light", action="store_true", help="reduce moving light bands in the RealSense color streams")
     ap.add_argument("--exposure-ms", type=float, default=0.0, help="fixed exposure of the colour sensor, ms (0: automatic); 10 or 20 under 50 Hz lights")
     ap.add_argument("--gain", type=float, default=-1.0, help="the colour sensor's gain with a fixed exposure (-1: as it is)")
     ap.add_argument("--zed", action="store_true", help="serve the ZED 2i instead: /stream/rgbd2 (its left eye | distance)")
@@ -362,7 +455,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.zed:
         src: Any = ZedSource(args.fps, args.out_width, args.quality)
     else:
-        src = Source(size, dsize, args.fps, args.out_width, args.color_width, args.quality, not args.no_fill, args.power_line, args.wb, args.exposure_ms, args.gain)  # type: ignore[arg-type]
+        src = Source(size, dsize, args.fps, args.out_width, args.color_width, args.quality, not args.no_fill, args.power_line, args.wb, args.exposure_ms, args.gain, args.stabilize_light)  # type: ignore[arg-type]
     srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(src.views))  # type: ignore[arg-type]
     srv.daemon_threads = True
     print(f"{'ZED' if args.zed else 'RealSense'} colour and depth (on demand) on 127.0.0.1:{args.port}: {list(src.views)}", flush=True)
