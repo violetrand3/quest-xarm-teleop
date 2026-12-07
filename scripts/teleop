@@ -548,9 +548,19 @@ case "${1:-}" in
   nero-sync) lab_sync "${2:-}";;
   nero-setup)   # the NERO PC's own Python environment for the live program (MuJoCo, as RoboCore's; mink for the IK; viser)
     lab "test -d ~/$LAB_DIR/scripts" || die "nothing installed on $LAB_HOST yet: scripts/teleop nero-sync first"
-    ssh "${SSHO[@]}" "$LAB_HOST" "bash -s -- '$LAB_DIR' '${NERO_SETUP_PY:-python3}'" <<'SETUP' || die "making the environment on $LAB_HOST failed (above); NERO_SETUP_PY in the settings can name another Python 3.10+ there"
+    ssh "${SSHO[@]}" "$LAB_HOST" "bash -s -- '$LAB_DIR' '${NERO_SETUP_PY:-auto}'" <<'SETUP' || die "making the environment on $LAB_HOST failed (above); NERO_SETUP_PY in the settings can name another Python 3.10+ there"
 set -e
 cd ~/"$1"; PY=$2; V=.venv-nero
+# auto: RoboCore's own standalone CPython 3.12 on the lab PC (with pip; its python3 is 3.14, whose venvs came out
+# without pip, and MuJoCo's wheels are for 3.10-3.13), else a python3.12, else python3
+if [ "$PY" = auto ]; then
+  for c in ~/.robocore-tools/python/cpython-3.12-linux-x86_64-gnu/bin/python3 python3.12 python3; do
+    command -v "$c" > /dev/null 2>&1 && { PY=$c; break; }
+  done
+fi
+echo "making the environment with $PY ($("$PY" -c 'import sys; print(sys.version.split()[0])'))"
+# A venv of another Python than this one (an earlier try) is made again
+if [ -x $V/bin/python ] && [ "$($V/bin/python -c 'import sys; print(sys.version_info[:2])' 2>/dev/null)" != "$("$PY" -c 'import sys; print(sys.version_info[:2])')" ]; then rm -rf $V; fi
 # A venv without pip (Ubuntu's python3 without its python3-venv package makes the folder, then fails) is made again
 if [ -x $V/bin/python ] && ! $V/bin/python -m pip --version > /dev/null 2>&1; then rm -rf $V; fi
 if [ ! -x $V/bin/python ]; then
