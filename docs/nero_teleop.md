@@ -118,7 +118,14 @@ shapes are RoboCore's; the desk is "the table" in every message, as on the YAM.
 |---|---|---|---|---|---|---|
 | 5 | 5 cm/s | 15 deg/s | 0.35 rad/s | 1.0/s | 1 cm | for the real arms |
 | 7.5 | 7.5 cm/s | 22 deg/s | 0.35 rad/s | 1.0/s | 1 cm | for the real arms; the default |
-| 15 | 15 cm/s | 45 deg/s | 0.70 rad/s | 2.0/s | 1.5 cm | simulation only (the lab's helper walks the joints at 0.35 rad/s at most) |
+| 15 | 15 cm/s | 45 deg/s | 0.70 rad/s | 2.0/s | 1.5 cm | real arms with the helper started faster (below); simulation checks pass |
+| 30 | 30 cm/s | 90 deg/s | 1.2 rad/s | 3.0/s | 2 cm | simulation only, until 15 has been run on the arms |
+
+The lab's helper walks every joint at NERO_VMAX (0.35 rad/s as the lab starts it) and runs the arms' controllers at
+NERO_SPEED_PCT (20%). Level 15 needs it started faster, after parking both arms and `tele.sh stop`:
+`NERO_VMAX=0.7 NERO_SPEED_PCT=50 tele.sh check`, then `on` and `goto ... ready` as usual (a `goto` then also moves at up
+to 40 deg/s; `park` keeps its own 10 deg/s). nero-try refuses a level whose joint speed is above the helper's cap (the
+arms would fall behind and stop). Go up one level at a time, small movements first, someone at the e-stop.
 
 ## Checks
 

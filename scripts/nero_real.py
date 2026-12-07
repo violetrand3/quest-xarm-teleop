@@ -72,6 +72,34 @@ class HelperLink:
             pass
 
 
+def _argv(pid: str) -> list[str]:
+    try:
+        return Path(f"/proc/{pid}/cmdline").read_bytes().decode(errors="replace").split("\0")
+    except OSError:
+        return []
+
+
+def _is_helper(argv: list[str]) -> bool:
+    """A process running the NERO helper's server (its script, then `serve`): not a shell whose command text names it."""
+    return any(a.endswith("nero_side.py") and i + 1 < len(argv) and argv[i + 1] == "serve" for i, a in enumerate(argv))
+
+
+def helper_vmax() -> float | None:
+    """The running NERO helper's joint speed cap (its NERO_VMAX, rad/s; 0.35 when not set), from its environment; None
+    when no helper of this account runs."""
+    for d in os.listdir("/proc"):
+        if not d.isdigit():
+            continue
+        try:
+            if not _is_helper(_argv(d)):
+                continue
+            env = dict(x.split("=", 1) for x in Path(f"/proc/{d}/environ").read_bytes().decode(errors="replace").split("\0") if "=" in x)
+        except OSError:
+            continue
+        return float(env.get("NERO_VMAX", "0.35"))
+    return None
+
+
 def other_clients() -> list[str]:
     """Programs on this PC that would command the same arms: RoboCore stacks (their `dev` drives the helper) and
     more than one NERO helper."""
@@ -79,13 +107,14 @@ def other_clients() -> list[str]:
     for d in os.listdir("/proc"):
         if not d.isdigit():
             continue
-        try:
-            args = Path(f"/proc/{d}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
-        except OSError:
+        argv = _argv(d)
+        if not argv:
             continue
-        if "release/sup --stack" in args or "/release/dev " in args or args.rstrip().endswith("/release/dev"):
+        args = " ".join(argv)
+        exe = argv[0]
+        if (exe.endswith("/release/sup") and "--stack" in argv) or exe.endswith("/release/dev"):
             found.append(f"pid {d}: {args[:120]}")
-        elif "nero_side.py" in args and " serve" in args:
+        elif _is_helper(argv):
             helpers.append(f"pid {d}: {args[:120]}")
     if len(helpers) > 1:
         found += [f"a second NERO helper: {h}" for h in helpers]
@@ -101,6 +130,12 @@ class RealNeroPair(SimNeroPair):
         busy = other_clients()
         if busy:
             raise HelperError("another program would command the arms; nothing was engaged:\n  " + "\n  ".join(busy))
+        vmax = helper_vmax()
+        if vmax is not None and lim.joint_speed > vmax + 1e-6:
+            raise HelperError(f"this speed level moves joints at up to {lim.joint_speed:g} rad/s, but the lab's helper walks them at "
+                              f"{vmax:g} rad/s at most (its NERO_VMAX): the arms would fall behind and stop. Park the arms, "
+                              f"`tele.sh stop`, then start the helper faster (NERO_VMAX=0.7 NERO_SPEED_PCT=50 tele.sh check), or "
+                              f"choose a slower level")
         self.link = HelperLink(helper_sock)
         st = self._read(fresh=True)
         bad = [f"{n}: phase {a.get('phase')}{' (' + a['fault'] + ')' if a.get('fault') else ''}" for n, a in st.items() if a.get("phase") != "running"]

@@ -37,11 +37,15 @@ READY = [math.radians(v) for v in (0.9, 24.6, -1.3, 87.1, -8.3, -21.2, 66.6)]
 
 # Speed levels, named by the tool's top speed in cm/s: (tool m/s, turn deg/s, joint rad/s, gripper opening/s,
 # clearance m). The real arms' helper (RoboCore's nero_side.py) walks every joint at no more than 0.35 rad/s
-# (NERO_VMAX, 20 deg/s): above that a command only runs ahead of the arm, so the levels for the real arms keep the
-# joint speed at 0.35. Level 15 needs the helper's NERO_VMAX raised: simulation only for now.
+# (NERO_VMAX, 20 deg/s) as the lab starts it: above that a command only runs ahead of the arm, so the levels 5 and 7.5
+# keep the joint speed at 0.35. Faster levels need the helper started with a higher NERO_VMAX (below).
 SPEEDS = {5: (0.05, 15.0, 0.35, 1.0, 0.01), 7.5: (0.075, 22.5, 0.35, 1.0, 0.01),
-          15: (0.15, 45.0, 0.70, 2.0, 0.015)}  # fmt: skip
-REAL_SPEEDS = (5, 7.5)
+          15: (0.15, 45.0, 0.70, 2.0, 0.015), 30: (0.30, 90.0, 1.2, 3.0, 0.02)}  # fmt: skip
+# The real arms: 5 and 7.5 with the helper as the lab starts it; 15 needs the helper started with NERO_VMAX=0.7 (and the
+# controller's own speed raised, NERO_SPEED_PCT=50): nero_real refuses a level faster than the helper's cap. 30:
+# simulation only until 15 has been run on the arms.
+REAL_SPEEDS = (5, 7.5, 15)
+HELPER_VMAX_DEFAULT = 0.35  # rad/s, the helper's NERO_VMAX when not set
 
 
 def limits_at(speed_cm_s: float, base: Limits | None = None) -> Limits:
