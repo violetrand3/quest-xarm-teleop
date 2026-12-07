@@ -53,7 +53,13 @@ def ffmpeg_cmd(dev: str, size: str, fps: int, fmt: str, out_width: int, quality:
 # power, and its own automatic focus and frame rate disturb a camera on a moving wrist (2026-11-30: the right wrist's
 # C920 refocused all the time, and in a dim room slowed its pictures down to lengthen the exposure).
 CTRLS = {"exposure_auto": 0x9A0901, "exposure_absolute": 0x9A0902, "exposure_auto_priority": 0x9A0903,
-         "focus_absolute": 0x9A090A, "focus_auto": 0x9A090C}  # fmt: skip
+         "focus_absolute": 0x9A090A, "focus_auto": 0x9A090C,
+         # the NERO lab's wrist units (AR0144, global shutter): under lights on 50 Hz mains a picture exposed for a time
+         # that is not a whole number of the lights' 10 ms flicker comes out brighter or darker than the one before, so
+         # the view flickers (2026-12-07). power_line_frequency 1 = 50 Hz keeps the automatic exposure to such times
+         # (RoboCore's camera helper sets the same; python/dev/uvc_stereo.py set_controls)
+         "power_line_frequency": 0x980918, "backlight_compensation": 0x98091C, "gain": 0x980913,
+         "white_balance_automatic": 0x98090C, "white_balance_temperature": 0x98091A}  # fmt: skip
 
 
 def parse_ctrl(item: str) -> tuple[str, list[tuple[str, int]]]:

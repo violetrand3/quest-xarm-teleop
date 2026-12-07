@@ -47,7 +47,10 @@ case "$NERO" in 1)
   # camera view keeps the left eye) and the D415 behind the arms (colour and depth: the 3D scene in the headset, as
   # YAM_STEREO=depth). Their programs run in the NERO environment there (OpenCV, pyrealsense2; ffmpeg).
   YAM_USB_CAMS=${NERO_USB_CAMS:-left_wrist=/dev/v4l/by-path/pci-0000:09:00.0-usb-0:9:1.0-video-index0,2560x720,30,mjpeg,2560 right_wrist=/dev/v4l/by-path/pci-0000:09:00.0-usb-0:8:1.0-video-index0,2560x720,30,mjpeg,2560}
-  YAM_CAM_CTRLS=${NERO_CAM_CTRLS-}
+  # the wrist units' settings at every start, as RoboCore's camera helper sets them: 50 Hz flicker avoidance (else the
+  # pictures flicker under the lab's lights), automatic exposure, no backlight compensation, gain 32
+  W="power_line_frequency:1,backlight_compensation:0,exposure_auto:3,gain:32"
+  YAM_CAM_CTRLS=${NERO_CAM_CTRLS-left_wrist=$W right_wrist=$W}
   YAM_STEREO=${NERO_STEREO-depth}
   export YAM_HEADSET=${NERO_HEADSET:-web} YAM_DEPTH_CAMERA=depth_camera_nero.json
   CAM_PY=$YAM_PYTHON; CAM_ENV="PATH=\$HOME/$LAB_DIR/.venv-nero/bin:\$PATH"
