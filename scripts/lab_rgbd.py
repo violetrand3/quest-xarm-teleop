@@ -228,9 +228,13 @@ class Source(threading.Thread):
         # A fixed exposure of a whole number of the lights' flicker cycles (10 ms at 50 Hz) shows no bands, whatever the
         # automatic exposure does with the mains setting (the D415's ignored it: bands remained). The colour sensor's
         # exposure is in units of 0.1 ms (its 60 Hz default 166 is 16.6 ms).
+        # The camera keeps a fixed exposure across restarts until told otherwise (a test's 20 ms stayed on, washed out,
+        # 2026-12-07): without --exposure-ms the automatic exposure is switched on again explicitly.
         if self.exposure_ms and cs.supports(rs.option.exposure):
             cs.set_option(rs.option.enable_auto_exposure, 0)
             cs.set_option(rs.option.exposure, float(round(self.exposure_ms * 10)))
+        elif not self.exposure_ms and cs.supports(rs.option.enable_auto_exposure):
+            cs.set_option(rs.option.enable_auto_exposure, 1)
         if self.gain >= 0 and cs.supports(rs.option.gain):
             cs.set_option(rs.option.gain, float(self.gain))
 
