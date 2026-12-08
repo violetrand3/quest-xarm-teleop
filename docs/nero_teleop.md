@@ -33,6 +33,8 @@ operator: 0.18 s each way). The commands, the questions and the safety rules are
 Once, in a terminal on the lab PC (as tirth):
 
 ```
+sudo apt-get install -y adb   # the headset over USB (the lab PC had none, 2026-12-07)
+grep -l 2833 /lib/udev/rules.d/* /usr/lib/udev/rules.d/* /etc/udev/rules.d/* || echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="2833", MODE="0660", GROUP="plugdev", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/51-quest.rules   # a USB rule for the Quest (then replug it)
 git clone https://github.com/violetrand3/quest-xarm-teleop.git ~/quest-xarm-teleop
 cd ~/quest-xarm-teleop
 # config/teleop_session.conf: NERO_LAB_HOST=localhost (the rest as wanted: NERO_SPEED, ...)
