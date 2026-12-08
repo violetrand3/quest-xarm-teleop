@@ -60,7 +60,7 @@ finish() {   # $1 = notstarted: the lab program exited at start-up, so there is 
   sed -i "s/$S/[REDACTED]/g" "$D/yam_tx_$N.console.txt" 2>/dev/null
   T=$(cat "$R/yam_tunnel.pid" 2>/dev/null); ps -o args= -p "$T" 2>/dev/null | grep -q -- "-L 127.0.0.1:$LINK_PORT:" && kill "$T"
   ssh "${SSHO[@]}" "$H" "for i in \$(seq 1 $ENDWAIT); do grep -q '^{\"result\"\|^COULD NOT LOWER' ~/$L/yam_$N.console.txt && break; sleep 0.5; done; grep '^Both arms are at rest\|^COULD NOT LOWER\|^demos:\|^{\"result\"' ~/$L/yam_$N.console.txt" > "$D/yam_end_$N.txt" 2>&1
-  if grep -q '"parked_off": true' "$D/yam_end_$N.txt"; then msg "Both NERO arms are parked at rest and switched off (the lab's helper still runs: the next session needs tele.sh on and goto ... ready)."
+  if grep -q '"parked_off": true' "$D/yam_end_$N.txt"; then msg "Both NERO arms are parked at rest and switched off (the lab's helper still runs: the next session switches them on and brings them to ready itself)."
   elif grep -q '"at_rest": true' "$D/yam_end_$N.txt" && [ "${YAM_ROBOT:-yam}" = nero ] && [ -n "$CONF" ]; then msg "Both NERO arms are back at ready and hold there (still on): park them with tele.sh park left / right."
   elif grep -q '"at_rest": true' "$D/yam_end_$N.txt"; then msg "Both arms are at rest and the program has ended."
   elif grep -q '^COULD NOT LOWER' "$D/yam_end_$N.txt" && [ "${YAM_ROBOT:-yam}" = nero ]; then
