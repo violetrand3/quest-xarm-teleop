@@ -21,7 +21,8 @@ if [ "$LOCAL" = 1 ]; then
 Set that up once (it asks for your sudo password):
   echo '$(id -un) ALL=($LAB_ACCOUNT) NOPASSWD: ALL' | sudo tee /etc/sudoers.d/teleop-$(id -un)-as-$LAB_ACCOUNT > /dev/null && sudo chmod 440 /etc/sudoers.d/teleop-$(id -un)-as-$LAB_ACCOUNT && sudo visudo -c" >&2; exit 2; }
   fi
-  as_lab test -d "$LAB_HOME/$LAB_DIR/scripts" || { echo "STOP: this is the lab host, but $LAB_ACCOUNT has no ~/$LAB_DIR (the installed copy of the programs)." >&2; exit 2; }
+  # (sync and nero-sync make it: LOCAL_INSTALLS=1, set by scripts/teleop for them)
+  [ "${LOCAL_INSTALLS:-0}" = 1 ] || as_lab test -d "$LAB_HOME/$LAB_DIR/scripts" || { echo "STOP: this is the lab host, but $LAB_ACCOUNT has no ~/$LAB_DIR (the installed copy of the programs): scripts/teleop $([ "${YAM_ROBOT:-}" = nero ] && echo nero-)sync first." >&2; exit 2; }
   ssh() {   # ssh [options] <host> [command ...]: the command, here. A call that only makes a tunnel (-N or -L) does nothing.
     local n=0 tunnel=0
     while [ $# -gt 0 ]; do

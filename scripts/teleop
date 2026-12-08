@@ -77,6 +77,7 @@ case "$NERO" in 1)
   RGBD_EXTRA=${NERO_RGBD_ARGS- --power-line off --wb 6500 --stabilize-light}
   ;;
 esac
+LOCAL_INSTALLS=0; case "${1:-}" in sync|nero-sync) LOCAL_INSTALLS=1;; esac   # these may find nothing installed yet
 . "$P/scripts/ops/local_mode.sh"; local_ports   # at the lab host itself: no SSH, no tunnels
 SSHO=(-o BatchMode=yes -o ControlMaster=no -o ControlPath=none -o ConnectTimeout=10)
 D=$P/data/sessions; R=$P/run; L=$LAB_DIR/logs; URL="http://127.0.0.1:$RELAY_LOCAL_PORT/"
