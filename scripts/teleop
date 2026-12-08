@@ -42,6 +42,9 @@ NERO=0; case "${1:-}" in nero-*) NERO=1;; stop) case "$(cat "$P/run/current_yam_
 case "$NERO" in 1)
   [ -n "${NERO_LAB_HOST:-}" ] || { echo "STOP: set NERO_LAB_HOST in config/teleop_session.conf (the NERO lab's PC as ssh reaches it, e.g. user@its-address)" >&2; exit 2; }
   LAB_HOST=$NERO_LAB_HOST; LAB_DIR=${NERO_LAB_DIR:-nero-teleop}
+  # At the NERO PC itself (NERO_LAB_HOST=localhost: scripts/ops/local_mode.sh) the lab programs run as the account named
+  # in NERO_LAB_HOST (user@...), else NERO_LAB_ACCOUNT, else whoever runs this (not the YAM lab's dev)
+  case "$NERO_LAB_HOST" in *@*) LAB_ACCOUNT=${NERO_LAB_HOST%%@*};; *) LAB_ACCOUNT=${NERO_LAB_ACCOUNT:-$(id -un)};; esac; export LAB_ACCOUNT
   # ~ and $(...) are worked out on the NERO PC (these strings go into the commands sent there)
   export YAM_ROBOT=nero YAM_PYTHON=${NERO_PY:-"~/$LAB_DIR/.venv-nero/bin/python"} YAM_SPEED=${NERO_SPEED:-7.5} YAM_SCALE=${NERO_SCALE:-${YAM_SCALE:-0.667}}
   export YAM_CELL=${NERO_CELL:-'~/shamir-teleop/build/cell/$(tr -d "[:space:]" < ~/shamir-teleop/build/tmp/stack-cell-shamir)'}

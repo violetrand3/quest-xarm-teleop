@@ -5,7 +5,7 @@ way: the left hand drives the left arm, the right hand the right arm; hold the s
 closes the gripper. It is the YAM's teleop (`yam_teleop`, `yam_control`, `yam_limits`, the session, the recorder),
 unchanged except that the arms have 7 joints; only the arm layer and the setup are the NERO's own.
 
-**Status (2026-12-07): steps 1 and 2 tried in the headset (the simulation; the cameras and the D415's 3D scene); step 3 (the real arms) written and tested against the lab helper's stand-in arms, not yet on the arms.** The plan:
+**Status (2026-12-07): all three steps run on the real lab: the simulation, the cameras and the D415's 3D scene in the headset, and the real arms (sessions at speed levels 7.5 and 15; 10 next). It runs from an operator's PC over the network, or at the NERO PC itself (below). On GitHub's `main` since 2026-12-07.** The steps:
 
 1. simulated NERO arms, run on the NERO lab's PC (its arms and cameras are not touched): the feel in the headset;
 2. the lab's cameras in the headset (the D415's depth scene and the wrist cameras, as `YAM_STEREO=depth`), no arm motion;
@@ -23,6 +23,47 @@ scripts/teleop nero-sim      # simulated arms on the NERO PC: no arm moves. The 
 scripts/teleop nero-try      # THE REAL ARMS MOVE (step 3, below); nero-record: the same, recording demos
 scripts/teleop stop          # from a second terminal: ends the session
 ```
+
+## At the NERO PC itself
+
+Someone next to the arms can run the sessions on the lab PC, with the headset's cable in that PC. There is no SSH and
+no tunnel then, and the hand positions reach the arms without the long network path (measured from a remote
+operator: 0.18 s each way). The commands, the questions and the safety rules are the same; only one setting differs.
+
+Once, in a terminal on the lab PC (as tirth):
+
+```
+git clone https://github.com/violetrand3/quest-xarm-teleop.git ~/quest-xarm-teleop
+cd ~/quest-xarm-teleop
+# config/teleop_session.conf: NERO_LAB_HOST=localhost (the rest as wanted: NERO_SPEED, ...)
+scripts/teleop nero-sync     # installs the checkout into ~/nero-teleop, where the lab programs run from
+```
+
+The checkout (~/quest-xarm-teleop) is not the installed copy (~/nero-teleop); nero-sync installs it there, as it does
+from an operator's PC. Whoever installs a newer version (from a laptop too) makes the others' start check ask for
+`git pull` and `nero-sync` first.
+
+Each session, in a terminal on the lab PC:
+
+```
+cd ~/quest-xarm-teleop && git pull && scripts/teleop nero-sync   # the newest version (or "Nothing to install")
+~/shamir-teleop/tele.sh status                                  # the arm helper runs; RoboCore's stack does not
+scripts/teleop nero-record                                      # or nero-try; Ctrl-C ends it and parks both arms
+```
+
+- The headset: developer mode on, its USB cable in the lab PC, and "Allow USB debugging" accepted for this PC
+  (`adb devices` lists it as `device`). The session opens the headset's browser on the teleop page by itself.
+- The cameras' page: http://127.0.0.1:28090/ in the lab PC's browser.
+- When the helper stops an arm, the session's terminal prints the two commands that clear it
+  (`~/shamir-teleop/tele.sh clear <arm> && ~/shamir-teleop/tele.sh on <arm>`): run them in a second terminal after
+  looking at the arm, then press Enter in the session's terminal. `scripts/teleop stop` from a second terminal ends it.
+- Demos and their videos stay on the lab PC: ~/nero-teleop/episodes/<session>/, and a copy in the checkout's
+  data/episodes/<session>/.
+- One session at a time: a session started from a laptop and one at the lab PC refuse to run together.
+
+How: `NERO_LAB_HOST=localhost` (or `user@localhost`, or the PC's own name) switches on the local mode the YAM lab
+already had (scripts/ops/local_mode.sh): what would go to the lab PC over SSH runs directly, as the account
+NERO_LAB_HOST names (`user@...`), else `NERO_LAB_ACCOUNT`, else whoever runs scripts/teleop.
 
 ## The real arms (step 3)
 
@@ -104,7 +145,7 @@ off; switching that light off, or a grey filter on its lens, would let the fixed
 The cameras can be used by one program at a time: RoboCore's stack and its camera helper (uvc_stereo.py, rscam) must
 be stopped first (`tele.sh stop` on the lab PC, after `park`).
 
-Settings in `config/teleop_session.conf`: `NERO_LAB_HOST` (the PC as ssh reaches it from yours; required),
+Settings in `config/teleop_session.conf`: `NERO_LAB_HOST` (the PC as ssh reaches it from yours, or localhost on the PC itself; required),
 `NERO_LAB_DIR`, `NERO_SPEED`, `NERO_SCALE`, and optionally `NERO_CELL`, `NERO_PY`, `NERO_SETUP_PY`. The headset
 settings are the YAM's (`YAM_HEADSET`, `YAM_CMD_HZ`, `OPERATOR_YAW`).
 

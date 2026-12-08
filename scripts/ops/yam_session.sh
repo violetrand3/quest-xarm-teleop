@@ -135,7 +135,8 @@ enter_pressed() {
       msg "NOT CLEARED: ${reply#not acknowledged: }" | cut -c1-400
       if [ "$ROBOT" = NERO ]; then
         for arm in left right; do
-          printf '%s' "$reply" | grep -q "$arm arm:" && msg "  the $arm arm, after looking at it, on this PC: ssh $H '$NERO_TELE clear $arm && $NERO_TELE on $arm'   then Enter here again"
+          if [ "$LOCAL" = 1 ]; then cmd="$NERO_TELE clear $arm && $NERO_TELE on $arm"; else cmd="ssh $H '$NERO_TELE clear $arm && $NERO_TELE on $arm'"; fi
+          printf '%s' "$reply" | grep -q "$arm arm:" && msg "  the $arm arm, after looking at it, in another terminal on this PC: $cmd   then Enter here again"
         done
       fi;;
     acknowledged:*) msg "Acknowledged: ${reply#acknowledged: }";;

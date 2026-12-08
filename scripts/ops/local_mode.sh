@@ -6,8 +6,11 @@
 #   - run by another account of the machine (its own checkout, its own adb): through `sudo -n -u <lab account>`, which
 #     must work without a password (one line in /etc/sudoers.d; docs/getting_started.md). So the lab programs, their
 #     files and the arms' lock belong to the lab account, as in every session started from an operator's PC.
+# LAB_HOST may name the account too (user@host, as NERO_LAB_HOST does): only the host part is compared, and localhost
+# or 127.0.0.1 also mean this machine (the NERO lab's PC: NERO_LAB_HOST=localhost there; docs/nero_teleop.md).
 LOCAL=0; export LAB_ACCOUNT=${LAB_ACCOUNT:-dev}
-if [ "${TELEOP_LOCAL:-}" = 1 ] || [ "$LAB_HOST" = "$(hostname -s 2> /dev/null)" ] || [ "$LAB_HOST" = "$(hostname 2> /dev/null)" ]; then LOCAL=1; fi
+case "${LAB_HOST#*@}" in localhost|127.0.0.1|"$(hostname -s 2> /dev/null)"|"$(hostname 2> /dev/null)") LOCAL=1;; esac
+[ "${TELEOP_LOCAL:-}" = 1 ] && LOCAL=1
 if [ "$LOCAL" = 1 ]; then
   LAB_HOME=$(getent passwd "$LAB_ACCOUNT" | cut -d: -f6)
   as_lab() {   # a command, as the lab account with its HOME
