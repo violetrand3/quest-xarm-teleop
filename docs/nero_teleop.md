@@ -140,7 +140,11 @@ short exposure shows it as bands rolling down its colour picture. A fixed exposu
 cycles (`NERO_RGBD_ARGS=" --power-line off --wb 6500 --exposure-ms 10 --gain 16"`) removes the bands, but in the
 lab's light it washes the picture out at any gain (65% of the pixels saturated); the anti-flicker setting changed
 nothing but kept the automatic exposure at 10 ms or more. So the D415 runs with automatic exposure, its anti-flicker
-off; switching that light off, or a grey filter on its lens, would let the fixed 10 ms work.
+off; switching that light off, or a grey filter on its lens, would let the fixed 10 ms work. Since 2026-12-07 it
+also runs the lab's light-band filter (`--stabilize-light`, scripts/main_light_filter.py): fewer moving bands, about
+43 ms more per picture. The right wrist has a fixed exposure for the dimmed lights (exposure_absolute 10, gain 27:
+steady, the table at 142 of 255); the left one stays automatic. Options for the lights: the doc "NERO lab lights
+and camera flicker: what to do" (2026-12-07).
 
 The cameras can be used by one program at a time: RoboCore's stack and its camera helper (uvc_stereo.py, rscam) must
 be stopped first (`tele.sh stop` on the lab PC, after `park`).

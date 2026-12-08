@@ -56,10 +56,14 @@ case "$NERO" in 1)
   # exposure always sits at its shortest, 0.3 ms, and steers with gain alone, so under the lab's flickering lights
   # (100 Hz) every picture is brighter or darker than the last. A fixed 10 ms, one whole flicker cycle, is steady:
   # measured 2026-12-07 on the right wrist, gain 2: brightness 156 of 255, frame-to-frame change 0.75 (automatic: 48).
+  # The lab's bright light was then dimmed, and 100 / gain 2 gave brightness 7. Measured after (on the laptop's
+  # settings since): this unit's exposure moves in steps (4-6, 8-15, 20 and up), only 8-15 is steady (1% change from
+  # picture to picture; 20 and up 7-10%), and the picture clips at about 184 of 255: exposure_absolute 10 with gain 27
+  # gives the table 142, 1% clipped, steady (gain 30 and up washes the white table out).
   # The left wrist's view takes the bright light: a fixed 10 ms washed it out even at gain 0, so it stays automatic
   # (it flickers while that light is on). NERO_CAM_CTRLS changes either.
   W="power_line_frequency:1,backlight_compensation:0,exposure_auto:3,gain:32"
-  W10="backlight_compensation:0,exposure_auto:1,exposure_absolute:100,gain:2"
+  W10="power_line_frequency:1,backlight_compensation:0,exposure_auto:1,exposure_absolute:10,gain:27"
   YAM_CAM_CTRLS=${NERO_CAM_CTRLS-left_wrist=$W right_wrist=$W10}
   YAM_STEREO=${NERO_STEREO-depth}
   export YAM_HEADSET=${NERO_HEADSET:-web} YAM_DEPTH_CAMERA=depth_camera_nero.json
@@ -68,7 +72,9 @@ case "$NERO" in 1)
   # white balance (real.json). Measured 2026-12-07: a light in its view flickers at 100 Hz, which a short exposure
   # shows as bands rolling down the picture; a fixed 10 ms removes them (--exposure-ms 10) but washes the picture out
   # at any gain in the lab's light. Use it where the light is dimmer (or with a grey filter on the lens).
-  RGBD_EXTRA=${NERO_RGBD_ARGS- --power-line off --wb 6500}
+  # --stabilize-light: the lab's light-band filter (scripts/main_light_filter.py, made at the lab 2026-12-07): fewer
+  # moving bands, about 43 ms more per picture on the lab PC. NERO_RGBD_ARGS=" --power-line off --wb 6500" leaves it out.
+  RGBD_EXTRA=${NERO_RGBD_ARGS- --power-line off --wb 6500 --stabilize-light}
   ;;
 esac
 . "$P/scripts/ops/local_mode.sh"; local_ports   # at the lab host itself: no SSH, no tunnels
