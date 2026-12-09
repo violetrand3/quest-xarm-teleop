@@ -53,6 +53,8 @@ class InputSample:
     trigger: float | None  # index trigger; None stays None
     a: bool | None = None  # thumb buttons; used only for episode recording, never for motion. None = missing
     b: bool | None = None
+    stick_x: float | None = None  # thumbstick left (-1) to right (+1); used only for saved routes (arm_routes), never for motion
+    stick_click: bool | None = None  # the thumbstick pressed down
 
 
 @dataclass(frozen=True)

@@ -22,7 +22,13 @@ scripts/teleop nero-sim      # simulated arms on the NERO PC: no arm moves. The 
                              # as a 3D scene, the wrist cameras above); the simulated arms at http://127.0.0.1:18767/
 scripts/teleop nero-try      # THE REAL ARMS MOVE (step 3, below); nero-record: the same, recording demos
 scripts/teleop stop          # from a second terminal: ends the session
+scripts/teleop nero-go left rackA   # one arm by itself along its saved route to a spot (home: back); no headset
+scripts/teleop nero-routes   # the routes saved on the NERO PC -> routes/nero here, to commit and push
 ```
+
+**Saved routes** (docs/nero_routes.md): in every NERO session, each hand's thumbstick sends its arm by itself from
+ready to a named spot (rack A, the centrifuge, ...) along a route driven once with teleop, and back. The fine work at
+the spot stays with teleop. Holding the stick down records a new route.
 
 ## At the NERO PC itself
 

@@ -19,6 +19,11 @@ operator's PC for --link-lost-exit-s, or a failure of the control step. Every on
 THEIR REST POSES at --park-speed, under the same clearance rules as teleop, and only then lets the arms go (real
 arms: torque off, they go limp, so they must be at rest first). If lowering cannot finish within --park-timeout-s
 the arms stay held where they are and the program says so; a second SIGINT then ends it (real arms go limp).
+Saved routes (--routes-dir, arm_routes.py; docs/nero_routes.md): each hand's thumbstick sends its arm along a route
+saved before from home to a named spot and back, and records new ones; when the session ends, an arm at a spot first
+goes home along its route, then the lowering starts. --go ARM:WHERE (scripts/teleop nero-go, no headset): one arm goes
+along its saved route to a spot, or home, and the program ends with both arms holding where they are (no lowering);
+Ctrl-C stops the move where the arm is.
 SIGUSR1 (Enter in the operator's terminal) acknowledges latched hand problems (e.g. a headset reference change) and a
 stopped-arms fault: the arms keep holding; a hand is released and pressed again to move its arm.
 Console: one status line every 0.5 s; "ENDING: <why>" when it ends by itself; a JSON result line last.
@@ -55,6 +60,7 @@ PORT, VIEW_PORT = 28766, 28767  # loopback on the lab host; not the xArm teleop'
 REAL_SPEED = 7.5  # cm/s, the real arms' default speed level (yam_setup.SPEEDS); the simulation's is 15
 ARMS_LOCK = Path("/tmp/yam_real_arms.lock")  # held while this program has the real arms open (any copy, any session)
 NERO_LOCK = Path("/tmp/nero_real_arms.lock")  # the same for the NERO arms
+RETURN_TIMEOUT_S = 120.0  # s: the session's end, arms going home along their saved routes (then lowered from where they are)
 FOLD_TIMEOUT_S = 90.0  # s, the real NERO arms' fold from ready into rest by the lab's helper (about 15 s at its 10 deg/s)
 
 
@@ -99,6 +105,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--record-cam", action="append", default=[], help="NAME=http://127.0.0.1:<port>/<path>: a camera saved with every demo")
     ap.add_argument("--record-max-s", type=float, default=300.0, help="a demo still recording after this long is saved and closed")
     ap.add_argument("--record-min-free-gb", type=float, default=6.0)
+    ap.add_argument("--routes-dir", type=Path, help="saved routes (arm_routes.py): read from and recorded into this folder; "
+                    "each hand's thumbstick works its own arm's routes")
+    ap.add_argument("--spots", default="", help="with --routes-dir: the spots' names, comma-separated (NERO_SPOTS)")
+    ap.add_argument("--route-speed", type=float, default=0.35, help="rad/s: the fastest joint during a route move (never more than the speed level's)")
+    ap.add_argument("--route-tool-speed", type=float, default=0.10, help="m/s: the tool's top speed during a route move")
+    ap.add_argument("--go", metavar="ARM:WHERE", help="no headset: ARM (left/right) goes along its saved route to the spot WHERE "
+                    "(from home), or WHERE=home back from a spot; then the program ends, both arms holding where they are (needs --routes-dir)")
     ap.add_argument("--log", type=Path, help="every control step (JSON lines)")
     ap.add_argument("--link-log", type=Path, help="the receiver's packet log")
     a = ap.parse_args(argv)
@@ -117,9 +130,17 @@ def main(argv: list[str] | None = None) -> int:
     if not a.link_lost_exit_s:
         a.link_lost_exit_s = 10.0 if real else 60.0
     if not (0.1 <= a.scale <= 1.5 and -180 <= a.operator_yaw <= 180 and 100 <= a.input_fresh_ms <= 500 and a.duration >= 0
-            and 0.05 <= a.park_speed <= 0.6 and 5 <= a.park_timeout_s <= 120 and 2 <= a.link_lost_exit_s <= 600):  # fmt: skip
+            and 0.05 <= a.park_speed <= 0.6 and 5 <= a.park_timeout_s <= 120 and 2 <= a.link_lost_exit_s <= 600
+            and 0.05 <= a.route_speed <= 1.2 and 0.02 <= a.route_tool_speed <= 0.30):  # fmt: skip
         print("error: argument outside its allowed range", file=sys.stderr)
         return 2
+    go = None
+    if a.go:
+        arm_, _, where_ = a.go.partition(":")
+        if a.routes_dir is None or arm_ not in ("left", "right") or not where_ or a.record_dir:
+            print("error: --go needs --routes-dir and ARM:WHERE (left or right, a spot or home); not with --record-dir", file=sys.stderr)
+            return 2
+        go = (arm_, where_)
     if bool(a.record_dir) != bool(a.record_cam):
         print("error: --record-dir and --record-cam go together", file=sys.stderr)
         return 2
@@ -198,10 +219,22 @@ def main(argv: list[str] | None = None) -> int:
     control = BimanualControl(pair, arms_setup, lim)
     teleop = YamTeleop(control, a.scale, a.operator_yaw, a.input_fresh_ms)
     channel = BimanualChannel()
+    desk = None
+    if a.routes_dir is not None:
+        from arm_routes import RouteDesk
+
+        desk = RouteDesk(control, a.routes_dir, [x.strip() for x in a.spots.split(",") if x.strip()], rest, a.route_speed,
+                         a.route_tool_speed, log=lambda m: print(m, flush=True),
+                         meta={"robot": a.robot, "cell": a.cell.name if a.cell else None, "speed_level": speed})  # fmt: skip
+        print(f"saved routes ({a.routes_dir}): " + "; ".join(f"{n} arm: {', '.join(sorted(desk.routes[n])) or 'none'}" for n in desk.routes)
+              + f". Spots: {', '.join(desk.spots_cfg) or 'none named (NERO_SPOTS)'}. Thumbstick: flick to choose, click to go / come back / stop,"
+              f" hold to record", flush=True)  # fmt: skip
     server = DiagnosticServer(ChannelReceiverState(channel), a.port, a.link_log.open("x") if a.link_log else None,
                               decode_fn=pt.decode, proto_version=pt.PROTOCOL_VERSION, log_fields=log_fields)  # fmt: skip
     view = None
     try:
+        if go is not None:
+            raise RuntimeError("not with --go")
         if nero:
             from nero_sim import SimView
         else:
@@ -220,6 +253,7 @@ def main(argv: list[str] | None = None) -> int:
                                                      "setup": {n: vars(x) for n, x in control.arms.items()}, "limits": vars(lim),
                                                      "rest_q": rest, "human_confirmation": a.human_confirmation},
                                       cams, None, a.record_min_free_gb, a.record_max_s, log=lambda m: print(m, flush=True))  # fmt: skip
+    go_state = {"started": False, "result": ""}  # --go: what became of the move
     prev_clutch: dict[str, str] = {}
     prev_fault = [""]
     last_t = [0]
@@ -238,7 +272,8 @@ def main(argv: list[str] | None = None) -> int:
                        "grip_cmd": round(control.q[h][control.N], 4), "trig": None if s is None else s.trigger, "squeeze": None if s is None else s.grip,
                        "hand_p": None if s is None or s.p_m is None else [round(v, 5) for v in s.p_m],
                        "hand_q": None if s is None or s.q_xyzw is None else [round(v, 6) for v in s.q_xyzw],
-                       "input_age_ms": None if s is None else round((now - s.arrival_ns) / 1e6, 1), "notes": r.notes}  # fmt: skip
+                       "input_age_ms": None if s is None else round((now - s.arrival_ns) / 1e6, 1), "notes": r.notes,
+                       "route": None if desk is None else (desk.moving[h] or (f"recording {desk.rec[h]['spot']}" if desk.rec[h] else None))}  # fmt: skip
             if prev_clutch.get(h) != r.clutch:
                 episodes.on_record({"k": "transition", "t": now, "arm": h, "old": prev_clutch.get(h), "new": r.clutch})
                 prev_clutch[h] = r.clutch
@@ -251,7 +286,7 @@ def main(argv: list[str] | None = None) -> int:
         last_t[0] = now
     closing, ack = threading.Event(), threading.Event()
     stops = [0]
-    phase = ["teleop"]  # teleop -> parking -> parked, or -> holding (lowering could not finish)
+    phase = ["teleop"]  # teleop -> (ending -> returning: arms at a saved spot go home along its route) -> parking -> parked, or -> holding
     last: dict[str, Any] = {"reports": None, "connected": False, "steps": 0, "park": {}}
     ended = [""]
 
@@ -268,7 +303,27 @@ def main(argv: list[str] | None = None) -> int:
         while not closing.is_set():
             now = time.monotonic_ns()
             try:
-                if phase[0] == "teleop":
+                if phase[0] == "teleop" and go is not None:  # no headset: the one move, then done (the arms hold)
+                    if not go_state["started"]:
+                        go_state["started"] = True
+                        why = desk.go_to(go[0], go[1], now)
+                        if why:
+                            go_state["result"] = why
+                    reports = control.tick({})
+                    desk.after_step(reports, now)
+                    if not go_state["result"] and not desk.moving[go[0]]:
+                        go_state["result"] = control.auto_said[go[0]] or "there"
+                    last.update(steps=last["steps"] + 1, go={n: (r.state, r.notes) for n, r in reports.items()})
+                    if log:
+                        log.write(json.dumps({"t": round((now - start) / 1e9, 3), "go": a.go, **{n: {"arm": r.state, "q": [round(v, 4) for v in control.q[n]],
+                                              "meas": [round(v, 4) for v in pair.joints(n)] if real else None, "notes": r.notes} for n, r in reports.items()}}) + "\n")  # fmt: skip
+                    if go_state["result"]:
+                        phase[0] = "done"
+                elif phase[0] == "go-stop":  # Ctrl-C during --go: the move stops where the arm is
+                    desk.stop(go[0], "Ctrl-C", now)
+                    go_state["result"] = go_state["result"] or "stopped (Ctrl-C)"
+                    phase[0] = "done"
+                elif phase[0] == "teleop":
                     views = channel.hand_views()
                     if ack.is_set():
                         ack.clear()
@@ -279,7 +334,11 @@ def main(argv: list[str] | None = None) -> int:
                                   + ". Look at the arm, then on the lab PC: tele.sh clear <arm> and tele.sh on <arm>; then Enter again"), flush=True)
                         else:
                             print("acknowledged: " + "; ".join(teleop.acknowledge()), flush=True)
+                    if desk is not None:
+                        desk.tick(views, now)
                     reports = teleop.tick(views, now)
+                    if desk is not None:
+                        desk.after_step(reports, now)
                     last.update(reports=reports, connected=views["right"].connected, steps=last["steps"] + 1)
                     if episodes is not None:
                         try:
@@ -290,6 +349,21 @@ def main(argv: list[str] | None = None) -> int:
                         log.write(json.dumps({"t": round((now - start) / 1e9, 3), **{h: {"clutch": r.clutch, "arm": r.arm, "grip": r.gripper,
                                               "q": [round(v, 4) for v in control.q[h]], "meas": [round(v, 4) for v in pair.joints(h)] if real else None,
                                               "notes": r.notes} for h, r in reports.items()}}) + "\n")  # fmt: skip
+                elif phase[0] == "ending":  # the session ends: a recording is dropped, a move stops; an arm at a spot goes home along its route
+                    sent = []
+                    if desk is not None:
+                        desk.end(now)
+                        sent = [] if control.fault else desk.return_home(now)
+                    phase[0] = "returning" if sent else "parking"
+                elif phase[0] == "returning":
+                    reports = control.tick({})
+                    desk.after_step(reports, now)
+                    last["park"] = {n: (f"{desk.moving[n]} {control.auto[n].progress() * 100:.0f}%" if control.auto[n] is not None else
+                                        control.auto_said[n] or "there") for n in pair.names if desk.moving[n] or control.auto_said[n]}  # fmt: skip
+                    if log:
+                        log.write(json.dumps({"t": round((now - start) / 1e9, 3), "returning": last["park"], "q": control.q}) + "\n")
+                    if all(control.auto[n] is None for n in pair.names):
+                        phase[0] = "parking"
                 elif phase[0] == "parking":
                     done, said = control.park_tick(rest, a.park_speed, grip_max)
                     last["park"] = said
@@ -304,9 +378,14 @@ def main(argv: list[str] | None = None) -> int:
                         pair.command(n, control.q[n])
             except Exception:
                 traceback.print_exc()
-                if phase[0] == "teleop":
+                if go is not None and phase[0] in ("teleop", "go-stop"):  # --go never lowers: the arms hold where they are
+                    go_state["result"] = go_state["result"] or "the control step failed (see the traceback above)"
+                    phase[0] = "done"
+                elif phase[0] == "teleop":
                     ended[0] = "the control step failed (see the traceback above)"
                     phase[0] = "parking"  # lowering uses only the joint step and the clearance check
+                elif phase[0] in ("ending", "returning"):  # lowered from where the arms are
+                    phase[0] = "parking"
                 else:
                     phase[0] = "holding"
             nxt += int(lim.dt * 1e9)
@@ -330,7 +409,7 @@ def main(argv: list[str] | None = None) -> int:
     for th in threads:
         th.start()
     print(f"{banner}. Listening on 127.0.0.1:{server.port}; view on 127.0.0.1:{a.view_port}. Left hand -> left arm, right hand -> right arm.", flush=True)
-    last_link, park_t0, warned, fold_t0 = 0.0, None, 0, 0.0
+    last_link, park_t0, warned, fold_t0, ret_t0 = 0.0, None, 0, 0.0, None
     while True:
         closing.wait(0.5)
         t = (time.monotonic_ns() - start) / 1e9
@@ -346,6 +425,19 @@ def main(argv: list[str] | None = None) -> int:
                                  + ". Both arms hold. Look at the arm, then on the lab PC tele.sh clear <arm> and tele.sh on <arm>; Enter here continues")
                 for n in control.arms:
                     control.engaged[n] = False
+        if phase[0] == "teleop" and go is not None:
+            if stops[0] or ended[0] or (a.duration and t >= a.duration):
+                ended[0] = ended[0] or ("stopped by the operator" if stops[0] else "time limit")
+                phase[0] = "go-stop"
+            elif desk.moving[go[0]]:
+                g = last.get("go", {}).get(go[0])
+                w = control.auto[go[0]]
+                print(f"{t:7.1f}s {banner} | GO {go[0]} arm: {desk.moving[go[0]]}" + (f" {w.progress() * 100:.0f}%" if w is not None else "")
+                      + (f" [{'; '.join(g[1][1:])[:200]}]" if g and len(g[1]) > 1 else ""), flush=True)
+        if phase[0] == "done":
+            res = go_state["result"]
+            print(f"{go[0]} arm, {go[1]}: {res}. Both arms hold where they are" + (" (the lab's helper keeps them on)." if real else "."), flush=True)
+            break
         if phase[0] == "teleop":
             why = ("stopped by the operator" if stops[0] else ended[0] or
                    ("time limit" if a.duration and t >= a.duration else
@@ -354,17 +446,32 @@ def main(argv: list[str] | None = None) -> int:
                 ended[0] = why
                 if episodes is not None:
                     episodes.request("end")  # a demo in progress is saved now: the lowering is not part of it
-                phase[0] = "parking"
+                phase[0] = "ending" if desk is not None else "parking"
                 stops[0] = min(stops[0], 1)
             r = last["reports"]
             if r is not None and phase[0] == "teleop":
                 hands = " | ".join(f"{h}: {x.clutch} {x.arm} grip={x.gripper}" + (f" [{'; '.join(x.notes)[:220]}]" if x.notes else "") for h, x in r.items())
                 ep = "" if episodes is None else f" | ep={episodes.status()}"
-                print(f"{t:7.1f}s {banner} | input={'CONNECTED' if last['connected'] else 'DISCONNECTED'} | {hands}{ep}", flush=True)
+                # the routes before the hands: the headset shows the first 600 characters of this line
+                rt = "" if desk is None else f"routes: {desk.status(time.monotonic_ns())} | "
+                print(f"{t:7.1f}s {banner} | input={'CONNECTED' if last['connected'] else 'DISCONNECTED'} | {rt}{hands}{ep}", flush=True)
+        if phase[0] in ("ending", "returning"):
+            if ret_t0 is None:
+                ret_t0 = t
+                if ended[0] != "stopped by the operator":
+                    print(f"ENDING: {ended[0]}", flush=True)
+            if phase[0] == "returning":
+                print(f"{t:7.1f}s {banner} | RETURNING along the saved routes | " + " | ".join(f"{n}: {s}" for n, s in last["park"].items()), flush=True)
+                if stops[0] > 1 and stops[0] != warned:
+                    warned = stops[0]
+                    print("still going home along the saved route" + ("; for an emergency use the e-stop" if real else ""), flush=True)
+                if t - ret_t0 > RETURN_TIMEOUT_S:
+                    print(f"not home along the routes after {RETURN_TIMEOUT_S:g} s: lowering from where the arms are", flush=True)
+                    phase[0] = "parking"
         if phase[0] == "parking":
             if park_t0 is None:
                 park_t0 = t
-                if ended[0] != "stopped by the operator":
+                if ended[0] != "stopped by the operator" and ret_t0 is None:
                     print(f"ENDING: {ended[0]}", flush=True)
                 print("Lowering both arms to rest ...", flush=True)
             print(f"{t:7.1f}s {banner} | LOWERING | " + " | ".join(f"{n}: {s}" for n, s in last["park"].items()), flush=True)
@@ -431,8 +538,14 @@ def main(argv: list[str] | None = None) -> int:
               + (f"; RECORDING ERROR: {rec_end['error']}" if rec_end.get("error") else ""), flush=True)
     if log:
         log.close()
-    print(json.dumps({"result": "stopped", "arms": a.arms, "steps": last["steps"], "ended_by": ended[0], "at_rest": phase[0] in ("parked", "folded"),
-                      "parked_off": phase[0] == "folded"}), flush=True)
+    out = {"result": "stopped", "arms": a.arms, "steps": last["steps"], "ended_by": ended[0], "at_rest": phase[0] in ("parked", "folded"),
+           "parked_off": phase[0] == "folded"}
+    if go is not None:
+        arrived = go_state["result"] in ("there", "already there")
+        out.update(go={"arm": go[0], "to": go[1], "result": go_state["result"], "arrived": arrived}, holding=True)
+        print(json.dumps(out), flush=True)
+        return 0 if arrived else 3
+    print(json.dumps(out), flush=True)
     return 0
 
 

@@ -27,6 +27,9 @@
 #   scripts/teleop nero-record        nero-try recording demos (right thumb A starts / saves, B discards)
 #   scripts/teleop nero-sim           both controllers drive the two SIMULATED NERO arms on the NERO lab's PC (no arm moves);
 #                                     the lab's cameras in the headset (the D415 as a 3D scene); the arms at http://127.0.0.1:18767/
+#   scripts/teleop nero-go ARM SPOT   the REAL NERO arm ARM (left/right) goes by itself along its saved route to SPOT, or
+#                                     back with SPOT=home; no headset (docs/nero_routes.md; go/no-go questions first)
+#   scripts/teleop nero-routes        copy the routes saved on the NERO PC into this checkout's routes/nero, to commit and push
 #
 # Settings: config/teleop_session.conf.  THE ARM MOVES in "record" and "try": they ask the go/no-go questions first
 # and save what you typed with the session. Ctrl-C during a session ends it cleanly.
@@ -268,7 +271,7 @@ $(echo "$c" | head -8)"
   git -C "$P" rev-parse -q --verify '@{u}' > /dev/null || die "this branch has no GitHub branch to compare with (git push -u origin $(git -C "$P" branch --show-current))"
   git -C "$P" merge-base --is-ancestor '@{u}' HEAD || die "GitHub has newer commits than this checkout; git pull first"
   git -C "$P" merge-base --is-ancestor HEAD '@{u}' || die "this checkout has commits that are not on GitHub; git push first"
-  [ -n "$(lab_differs)$(sync_differs)$(lab_stale)" ] || { echo "The lab host already has this version ($(version_here | tr -d '\n')). Nothing to install."; return 0; }
+  [ -n "$(lab_differs)$(sync_differs)$(lab_stale)" ] || { echo "The lab host already has this version ($(version_here | tr -d '\n')). Nothing to install."; nero_routes_install; return 0; }
   v=$(lab_version); o=$(lab_order "$v")
   [ -z "$v" ] && lab "[ ! -d ~/$LAB_DIR/scripts ]" && o=older   # nothing installed yet
   if [ "$o" = newer ] || [ "$o" = unknown ]; then
@@ -288,6 +291,17 @@ $(echo "$c" | head -8)"
   lab_readme "$(version_here | tr -d '\n')" | ssh "${SSHO[@]}" "$LAB_HOST" "cat > ~/$LAB_DIR/README.txt"
   [ -z "$(lab_differs)$(sync_differs)$(lab_stale)" ] || die "the lab host's copy still differs after copying"
   echo "The lab host now runs this checkout ($(version_here | tr -d '\n'))."
+  nero_routes_install
+}
+nero_routes_install() {   # the saved routes in this checkout's routes/nero that the NERO PC does not have yet; its own are kept
+  [ "${YAM_ROBOT:-yam}" = nero ] && ls "$P"/routes/nero/*.json > /dev/null 2>&1 || return 0
+  local out
+  lab "mkdir -p ~/$LAB_DIR/routes/nero" || die "making the routes folder on the lab host failed"
+  out=$(cd "$P" && rsync -a --ignore-existing --itemize-changes --exclude='*.prev.json' --include='*.json' --exclude='*' \
+    -e "$([ "$LOCAL" = 1 ] && echo "$P/scripts/ops/local_rsh.sh" || echo "ssh ${SSHO[*]}")" routes/nero/ "$LAB_HOST:$LAB_DIR/routes/nero/") \
+    || die "copying the saved routes to the lab host failed"
+  out=$(echo "$out" | grep '\.json$' | awk '{print $2}' | tr '\n' ' ')
+  [ -z "$out" ] || echo "Saved routes the NERO PC did not have yet, installed there (routes/nero): $out(its own are kept)"
 }
 
 # -- read-only status of the lab host, as one JSON object in $R/status.json ---------------------------------------
@@ -429,6 +443,46 @@ ask() {   # ask "<question>" -> the typed answer in $ANS (spaces and stray contr
   printf '%s ' "$1"; IFS= read -r ANS || ANS=""
   ANS=$(printf '%s' "$ANS" | tr -d '\000-\037\177' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
   CONFIRM_TEXT="$CONFIRM_TEXT Q: $1 A (typed): \"$ANS\"."
+}
+nero_pre() {   # JOINT_SPEED [spots]: read-only on the NERO PC; prints OK, or what is wrong: the lab's helper runs (at least
+  # that fast), both arms report and are free of faults, nothing else would command them; with `spots`, also that no arm
+  # that is on stands at a saved spot (a session's start walks an arm straight to ready, not along its route)
+  ssh "${SSHO[@]}" "$LAB_HOST" "cd ~/$LAB_DIR && $YAM_PYTHON - ${NERO_HELPER_SOCK:-~/shamir-teleop/run/piper.sock} $1 ${2:-}" <<'PY'
+import math, sys
+from pathlib import Path
+sys.path.insert(0, "scripts")
+from nero_real import HelperError, HelperLink, helper_vmax, other_clients
+bad = other_clients()
+need = float(sys.argv[2])
+vmax = helper_vmax()
+if vmax is not None and need > vmax + 1e-6:
+    bad.append(f"this speed level needs the helper's joint cap at {need:g} rad/s, it runs at {vmax:g} (NERO_VMAX): park both arms, tele.sh stop, then NERO_VMAX=0.7 NERO_SPEED_PCT=50 tele.sh check (this command then switches the arms on and brings them to ready)")
+try:
+    link = HelperLink(sys.argv[1])
+    arms = link.ask({"op": "state"}).get("arms") or {}
+    link.close()
+    for n in ("left", "right"):
+        a = arms.get(n)
+        if a is None:
+            bad.append(f"the helper has no {n} arm")
+        elif a.get("fault"):
+            bad.append(f"the {n} arm has a fault ({a['fault']}): look at it, then tele.sh clear {n}")
+        elif a.get("phase") not in ("running", "ready"):
+            bad.append(f"the {n} arm does not report (phase {a.get('phase')}): look at its power and CAN cable")
+        elif len(sys.argv) > 3 and a.get("phase") == "running":
+            from arm_routes import AT_HOME, NEAR_JOINTS, load_routes
+            from nero_setup import READY
+            q = [float(v) for v in a.get("q", [])[:7]]
+            if len(q) == 7 and max(abs(x - r) for x, r in zip(q, READY)) > AT_HOME:
+                routes, _ = load_routes(Path("routes/nero"), n, 7)
+                at = sorted((max(abs(x - e) for x, e in zip(q, r.end)), s) for s, r in routes.items())
+                if at and at[0][0] <= NEAR_JOINTS:
+                    bad.append(f"the {n} arm is on and stands at {at[0][1]}: starting would walk it straight to ready, not along its route. "
+                               f"Bring it home first: scripts/teleop nero-go {n} home")
+except (OSError, HelperError) as e:
+    bad.append(str(e) + (": NERO_VMAX=0.7 NERO_SPEED_PCT=50 ~/shamir-teleop/tele.sh check" if "not running" in str(e) else ""))
+print("\n".join(bad) if bad else "OK")
+PY
 }
 ask_yes() {   # yes / y goes on, no / n stops; anything else is asked again (3 tries)
   local i
@@ -638,34 +692,8 @@ SETUP
     lab "test -x $YAM_PYTHON" || die "no NERO environment on $LAB_HOST ($YAM_PYTHON): scripts/teleop nero-setup first"
     lab "test -f $YAM_CELL/scene.xml" || die "RoboCore's compiled cell of the lab is not where NERO_CELL says ($YAM_CELL) on $LAB_HOST"
     # read-only: the helper runs, both arms report and are free of faults (an arm that is off is switched on after the
-    # operator's go, below), nothing else would command them
-    JS=$(case "${YAM_SPEED:-7.5}" in 15) echo 0.70;; 10) echo 0.50;; *) echo 0.35;; esac)   # the level's joint speed (nero_setup.SPEEDS)
-    pre=$(ssh "${SSHO[@]}" "$LAB_HOST" "cd ~/$LAB_DIR && $YAM_PYTHON - ${NERO_HELPER_SOCK:-~/shamir-teleop/run/piper.sock} $JS" <<'PY'
-import sys
-sys.path.insert(0, "scripts")
-from nero_real import HelperError, HelperLink, helper_vmax, other_clients
-bad = other_clients()
-need = float(sys.argv[2])
-vmax = helper_vmax()
-if vmax is not None and need > vmax + 1e-6:
-    bad.append(f"this speed level needs the helper's joint cap at {need:g} rad/s, it runs at {vmax:g} (NERO_VMAX): park both arms, tele.sh stop, then NERO_VMAX=0.7 NERO_SPEED_PCT=50 tele.sh check (this command then switches the arms on and brings them to ready)")
-try:
-    link = HelperLink(sys.argv[1])
-    arms = link.ask({"op": "state"}).get("arms") or {}
-    link.close()
-    for n in ("left", "right"):
-        a = arms.get(n)
-        if a is None:
-            bad.append(f"the helper has no {n} arm")
-        elif a.get("fault"):
-            bad.append(f"the {n} arm has a fault ({a['fault']}): look at it, then tele.sh clear {n}")
-        elif a.get("phase") not in ("running", "ready"):
-            bad.append(f"the {n} arm does not report (phase {a.get('phase')}): look at its power and CAN cable")
-except (OSError, HelperError) as e:
-    bad.append(str(e) + (": NERO_VMAX=0.7 NERO_SPEED_PCT=50 ~/shamir-teleop/tele.sh check" if "not running" in str(e) else ""))
-print("\n".join(bad) if bad else "OK")
-PY
-)
+    # operator's go, below), nothing else would command them, no arm that is on stands at a saved spot
+    pre=$(nero_pre "$(case "${YAM_SPEED:-7.5}" in 15) echo 0.70;; 10) echo 0.50;; *) echo 0.35;; esac)" spots)   # the level's joint speed (nero_setup.SPEEDS)
     [ "$pre" = OK ] || die "not ready on the lab PC:
 $pre"
     echo
@@ -707,6 +735,70 @@ PY
     [ "$up" = READY ] || die "the arms were not brought to ready: ${up#NOT READY: }
 Look at the arms. Nothing else was started; an arm that moved holds where it is (the helper keeps it on)."
     exec "$BASH" "$P/scripts/ops/yam_session.sh" "$n" "$D/confirm_$n.txt" $([ "$1" = nero-record ] && echo rec);;
+  nero-go)   # THE REAL NERO ARM MOVES: one arm by itself along its saved route, to a spot or home (no headset; docs/nero_routes.md)
+    arm=${2:-}; to=${3:-}
+    case "$arm" in left|right) ;; *) die "usage: scripts/teleop nero-go left|right <spot>|home   (scripts/teleop nero-routes lists the saved routes)";; esac
+    [[ "$to" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$ ]] || die "usage: scripts/teleop nero-go left|right <spot>|home"
+    LAB_STARTS=$YAM_STARTS; lab_check; yam_free
+    ps -eo args | grep -q '[b]ash .*teleop_live_session\|[b]ash .*yam_session' && die "another session is running on this PC; end it first"
+    lab "test -x $YAM_PYTHON" || die "no NERO environment on $LAB_HOST ($YAM_PYTHON): scripts/teleop nero-setup first"
+    lab "test -f $YAM_CELL/scene.xml" || die "RoboCore's compiled cell of the lab is not where NERO_CELL says ($YAM_CELL) on $LAB_HOST"
+    [ "$to" = home ] || lab "test -f ~/$LAB_DIR/routes/nero/${arm}_$to.json" || die "no saved route to $to for the $arm arm on the NERO PC (~/$LAB_DIR/routes/nero; scripts/teleop nero-routes lists them)"
+    pre=$(nero_pre 0.35)
+    [ "$pre" = OK ] || die "not ready on the lab PC:
+$pre"
+    echo
+    if [ "$to" = home ]; then WHAT="back home (ready) along the saved route of the spot it stands at (from near ready: straight to it)"; else WHAT="from ready to $to along its saved route"; fi
+    echo "THE NERO $(echo "$arm" | tr a-z A-Z) ARM WILL MOVE by itself: $WHAT; every joint at most 20 deg/s, the tool at most 10 cm/s. Then it holds there."
+    echo "An arm that is switched off is first switched on and brought to ready (20 deg/s), as at a session's start. Both arms stay on"
+    echo "afterwards: the next nero-go or session takes them from there (tele.sh park left / right parks them). Ctrl-C stops the move where"
+    echo "the arm is. The lab's helper stops an arm on its own if it falls behind, loses feedback or leaves its box. All of this must be true:"
+    echo "  - someone is at the arms RIGHT NOW, agrees, and has the e-stop in reach"
+    echo "  - the route is clear: nothing was put in its way since it was recorded (the racks, the centrifuge, the mixer where they were)"
+    echo "  - nothing else will command the NERO arms (RoboCore's stack is down: tele.sh down; no other session or agent)"
+    CONFIRM_TEXT="Operator $(id -un)@$(hostname -s) at the terminal prompt of scripts/teleop nero-go $arm $to on $(date '+%Y-%m-%d %H:%M:%S %Z'): the real NERO $arm arm by itself through the lab's arm helper, $WHAT, joints at most 20 deg/s, the tool at most 10 cm/s, then holding; an arm that is off first switched on and brought to ready. Shown as conditions that must all be true: someone is at the arms right now, agrees, and has the e-stop in reach; the route is clear (nothing put in its way since it was recorded); nothing else will command the NERO arms (RoboCore's stack is down)."
+    ask_yes "Is all of this true? Move the $arm arm?"
+    n=nerogo_$(date +%Y%m%d-%H%M%S)
+    ssh "${SSHO[@]}" "$LAB_HOST" "mkdir -p ~/$LAB_DIR/logs && cat > ~/$LAB_DIR/logs/confirm_$n.txt" <<< "$CONFIRM_TEXT" || die "could not save the confirmation on the lab PC"
+    [ -n "${TELEOP_DRY_RUN:-}" ] && { echo "DRY RUN, nothing started: arms that are off brought up, then yam_live.py --go $arm:$to"; exit 0; }
+    # THE ARMS MOVE: an arm that is off is switched on and brought to ready (nero_real.bring_up); arms that are on stay where they are
+    up=$(ssh "${SSHO[@]}" "$LAB_HOST" "cd ~/$LAB_DIR && $YAM_PYTHON -u - ${NERO_HELPER_SOCK:-~/shamir-teleop/run/piper.sock}" <<'PY' | tee /dev/stderr | tail -n 1
+import sys
+sys.path.insert(0, "scripts")
+from nero_real import HelperLink, bring_up
+from nero_setup import READY
+link = HelperLink(sys.argv[1])
+arms = link.ask({"op": "state"}).get("arms") or {}
+link.close()
+off = tuple(n for n in ("left", "right") if (arms.get(n) or {}).get("phase") != "running")
+why = bring_up(sys.argv[1], READY, names=off, log=lambda m: print("  " + m, flush=True)) if off else ""
+print("READY" if not why else "NOT READY: " + why, flush=True)
+PY
+)
+    [ "$up" = READY ] || die "the arms were not brought up: ${up#NOT READY: }
+Look at the arms. Nothing else was started; an arm that moved holds where it is (the helper keeps it on)."
+    echo "Moving the $arm arm ($([ "$to" = home ] && echo home || echo "to $to")) ..."
+    ssh "${SSHO[@]}" $([ -t 0 ] && [ "$LOCAL" = 0 ] && echo -t) "$LAB_HOST" "cd ~/$LAB_DIR && $YAM_PYTHON -u scripts/yam_live.py --robot nero --cell $YAM_CELL --arms real --helper-sock ${NERO_HELPER_SOCK:-~/shamir-teleop/run/piper.sock} --moves-real-arms --human-confirmation \"\$(cat logs/confirm_$n.txt)\" --routes-dir routes/nero --route-speed ${NERO_ROUTE_SPEED:-0.35} --speed 7.5 --go $arm:$to --log logs/$n.jsonl"
+    echo "Both NERO arms are on and hold where they are (the next nero-go or session takes them from there; tele.sh park left / right parks them).";;
+  nero-routes)   # the routes saved on the NERO PC -> this checkout's routes/nero (docs/nero_routes.md: commit and push them to share)
+    lab "ls ~/$LAB_DIR/routes/nero/*.json > /dev/null 2>&1" || die "no routes saved on the NERO PC yet (~/$LAB_DIR/routes/nero): record one in a session (docs/nero_routes.md)"
+    mkdir -p "$P/routes/nero"
+    rsync -a --exclude='*.prev.json' --include='*.json' --exclude='*' -e "$([ "$LOCAL" = 1 ] && echo "$P/scripts/ops/local_rsh.sh" || echo "ssh ${SSHO[*]}")" \
+      "$LAB_HOST:$LAB_DIR/routes/nero/" "$P/routes/nero/" || die "copying the routes from the NERO PC failed"
+    echo "The routes saved on the NERO PC, now in $P/routes/nero:"
+    python3 - "$P/routes/nero" <<'PY'
+import json, sys
+from pathlib import Path
+for f in sorted(Path(sys.argv[1]).glob("*.json")):
+    try:
+        d = json.loads(f.read_text())
+        print(f"  {d['arm']:5s} {d['spot']:14s} {len(d['points']):3d} points, recorded {d.get('recorded', '?')} ({d.get('driven_s', '?')} s driven)")
+    except (OSError, ValueError, KeyError) as e:
+        print(f"  {f.name}: not readable ({e})")
+PY
+    c=$(git -C "$P" status --porcelain -- routes)
+    if [ -n "$c" ]; then echo "New or changed here:"; echo "$c" | sed 's/^/  /'; echo "To share them: git add routes/nero && git commit -m \"NERO routes: ...\" && git push"
+    else echo "All of them are already committed here."; fi;;
   nero-sim)   # simulated arms: no arm moves; the lab's cameras are shown (YAM_HEADSET=web: in the headset, the D415 as a 3D scene)
     LAB_STARTS=$YAM_STARTS; lab_check; yam_free
     lab "test -x $YAM_PYTHON" || die "no NERO environment on $LAB_HOST ($YAM_PYTHON): scripts/teleop nero-setup first"
@@ -718,5 +810,5 @@ Look at the arms. Nothing else was started; an arm that moved holds where it is 
     fi
     n=nerosim_$(date +%Y%m%d-%H%M%S); echo "$n" > "$R/current_yam_session"
     exec "$BASH" "$P/scripts/ops/yam_session.sh" "$n";;
-  *) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 1;;
+  *) sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 1;;
 esac

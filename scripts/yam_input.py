@@ -53,7 +53,16 @@ def hand_sample(rec: qp.PoseRecord, hand: str, arrival_ns: int, source_seq: int,
     reasons = hand_reasons(rec, hand)
     return InputSample(arrival_ns, source_seq, rec.t_query_ns, identity, continuity_gen, not reasons, tuple(reasons),
                        None if g.p is None else tuple(g.p), None if g.q is None else tuple(g.q), i.get("squeeze"),
-                       i.get("trigger"), i.get("a" if hand == "right" else "x"), i.get("b" if hand == "right" else "y"))  # fmt: skip
+                       i.get("trigger"), i.get("a" if hand == "right" else "x"), i.get("b" if hand == "right" else "y"),
+                       _stick_x(i.get("thumbstick")), i.get("thumbstick_click"))  # fmt: skip
+
+
+def _stick_x(v: Any) -> float | None:
+    try:
+        x = float(v[0])
+    except (TypeError, ValueError, IndexError):
+        return None
+    return x if -1.0 <= x <= 1.0 else None
 
 
 class BimanualChannel(InputChannel):

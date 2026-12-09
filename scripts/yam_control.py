@@ -18,6 +18,11 @@ proposed joints of both arms are checked together: a move that brings any two pa
 itself, an arm and the table) closer than allowed, and closer than they already are, is not made; the other
 arm still moves if its own move is fine. A request missing for an engaged arm (input lost) lets that arm go.
 A joint measured further than track_err from its command (real arms) stops both arms where they are, latched.
+
+An arm can also move by itself along a joint-space path (start_auto: a saved route, arm_routes.py): its command
+steps along the path under the same rules (the clearance check with the other arm, itself and the table; never more
+than joint_lead ahead of the measured joints; the tracking check), it is not engaged meanwhile, and its gripper stays
+as it is. A step the rules hold is made later (the path waits, it never cuts a corner); held STUCK_S, the move stops.
 """
 
 from __future__ import annotations
@@ -67,11 +72,31 @@ class BimanualControl:
         self.floor: dict[str, float | None] = {n: None for n in self.arms}  # the target height at which this arm's fingertips touch the table (while it slides along it)
         self.fault = ""
         self._recent = {n: collections.deque([list(self.q[n][:self.N])], maxlen=max(2, round(0.5 / lim.dt))) for n in self.arms}
+        self.auto: dict[str, Any] = {n: None for n in self.arms}  # a path walker (arm_routes.PathWalker) while the arm moves by itself
+        self.auto_label = {n: "" for n in self.arms}
+        self.auto_said = {n: "" for n in self.arms}  # how the last move ended ("" = it got there)
+        self._auto_held = {n: 0 for n in self.arms}
+        self._auto_stuck = {n: 0 for n in self.arms}
+
+    # --- moves by themselves (saved routes) ---------------------------------------------------------------------
+    def start_auto(self, name: str, walker: Any, label: str = "", stuck_s: float = 3.0) -> None:
+        """From the next step the arm's command walks `walker` (propose(q) / commit(q) / done); the arm is let go."""
+        self.engaged[name] = False
+        self.auto[name], self.auto_label[name], self.auto_said[name] = walker, label, ""
+        self._auto_held[name], self._auto_stuck[name] = 0, max(1, round(stuck_s / self.lim.dt))
+
+    def stop_auto(self, name: str, said: str = "stopped") -> None:
+        """The move ends where the command is: the arm holds there."""
+        if self.auto[name] is not None:
+            self.auto[name], self.auto_said[name] = None, said
 
     # --- clutch ---------------------------------------------------------------------------------------------
     def engage(self, name: str) -> list[str]:
         if self.fault:
             return [f"not engaged: {self.fault}"]
+        if self.auto[name] is not None:  # the grip during a move by itself: it stops; the next press takes the arm
+            self.stop_auto(name, "stopped by the side grip")
+            return ["not engaged: the arm was moving by itself and has stopped; release the side grip and press it again"]
         self.engaged[name] = True
         self.floor[name] = None
         return self.limiter[name].reset(self.pair.fk(name, self.q[name][:self.N]))
@@ -85,12 +110,16 @@ class BimanualControl:
             self._check_tracking()
         if self.fault:
             for n in self.arms:
+                self.stop_auto(n, "stopped: " + self.fault.split(":")[0])
                 self.pair.command(n, self.q[n])
             return {n: ArmReport("fault", list(self.q[n]), notes=[self.fault]) for n in self.arms}
 
         reports: dict[str, ArmReport] = {}
         proposal = {n: list(self.q[n]) for n in self.arms}
         for n in self.arms:
+            if self.auto[n] is not None:  # moving by itself: the walk's next step; the gripper stays as it is
+                reports[n] = self._auto_step(n, proposal[n])
+                continue
             req = requests.get(n)
             if req is not None and req.grip is not None:  # the gripper follows the trigger, engaged or not
                 g = min(max(req.grip, 0.0), 1.0)
@@ -154,7 +183,34 @@ class BimanualControl:
             self.q[n] = list(reports[n].q)
             self.pair.command(n, self.q[n])
             self._recent[n].append(list(self.q[n][:self.N]))
+            if self.auto[n] is not None:
+                self._auto_after(n, reports[n])
         return reports
+
+    def _auto_step(self, n: str, q: list) -> ArmReport:
+        """The walk's proposal, whole or not at all: a step that would run more than joint_lead ahead of the measured
+        joints waits (cutting it joint by joint would leave the path)."""
+        p = self.auto[n].propose(self.q[n][:self.N])
+        notes = [f"moving by itself ({self.auto_label[n]})" if self.auto_label[n] else "moving by itself"]
+        if self.lim.joint_lead > 0:
+            meas, lead = self.pair.joints(n), self.lim.joint_lead
+            if any(not min(meas[i] - lead, self.q[n][i]) - 1e-12 <= p[i] <= max(meas[i] + lead, self.q[n][i]) + 1e-12 for i in range(self.N)):
+                return ArmReport("auto", q, notes=notes + ["waiting for the arm to catch up"])
+        q[:self.N] = p
+        return ArmReport("auto", q, notes=notes)
+
+    def _auto_after(self, n: str, r: ArmReport) -> None:
+        w = self.auto[n]
+        w.commit(self.q[n][:self.N])
+        if r.state == "held" or "waiting for the arm to catch up" in r.notes:
+            r.state = "auto"  # held by a rule: the walk waits (the report says why)
+            self._auto_held[n] += 1
+            if self._auto_held[n] >= self._auto_stuck[n]:
+                self.stop_auto(n, f"stopped: held {self._auto_held[n] * self.lim.dt:.0f} s ({'; '.join(r.notes[1:]) or 'held'})")
+            return
+        self._auto_held[n] = 0
+        if w.done:
+            self.auto[n], self.auto_said[n] = None, ""
 
     def _solve(self, n: str, target: tuple, q6: list[float]):
         """-> (JointStep, position error of its pose m, the gripper angle given way rad or 0).
@@ -224,6 +280,7 @@ class BimanualControl:
         Returns (both at rest, {arm: what it did})."""
         for n in self.arms:
             self.engaged[n] = False
+            self.stop_auto(n, "stopped: the arms are lowered to rest")
         step = joint_speed * self.lim.dt
         proposal, said = {}, {}
         for n in self.arms:
