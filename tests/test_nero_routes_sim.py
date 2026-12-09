@@ -118,5 +118,43 @@ class NeroRoutes(unittest.TestCase):
             self.assertTrue(res["holding"])
 
 
+
+@unittest.skipUnless(mujoco is not None and CELL and (Path(CELL) / "scene.xml").is_file(),
+                     "needs MuJoCo, mink and NERO_CELL (RoboCore's compiled cell of the lab)")
+class FirstLink(unittest.TestCase):
+    """The operator's PC connects some seconds after the lab program starts (its tunnel and sender start after it): on
+    2026-12-09 that took more than the 10 s a lost link is allowed, and two sessions ended before they began."""
+
+    def run_live(self, connect_at=None, hold_s=0.0):
+        import socket
+        import threading
+        import time
+
+        import yam_live
+
+        def client():
+            time.sleep(connect_at)
+            c = socket.create_connection(("127.0.0.1", 28898))
+            time.sleep(hold_s)
+            c.close()
+
+        if connect_at is not None:
+            threading.Thread(target=client, daemon=True).start()
+        out = io.StringIO()
+        t0 = time.monotonic()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            yam_live.main(["--robot", "nero", "--cell", CELL, "--arms", "sim", "--port", "28898", "--view-port", "28899",
+                           "--link-lost-exit-s", "2", "--first-link-s", "4", "--duration", "12"])
+        return json.loads(out.getvalue().strip().splitlines()[-1])["ended_by"], time.monotonic() - t0
+
+    def test_the_first_connection_has_its_own_allowance(self):
+        why, took = self.run_live()
+        self.assertEqual(why, "the operator's PC did not connect within 4 s of the start")
+
+    def test_a_late_first_connection_is_fine_and_a_loss_after_it_counts_as_before(self):
+        why, took = self.run_live(connect_at=3.0, hold_s=3.0)  # later than the 2 s a lost link is allowed
+        self.assertEqual(why, "no connection from the operator's PC for 2 s")
+
+
 if __name__ == "__main__":
     unittest.main()

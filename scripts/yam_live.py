@@ -96,6 +96,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--input-fresh-ms", type=float, default=400.0)
     ap.add_argument("--duration", type=float, default=0.0, help="end after this many seconds (0 = until stopped)")
     ap.add_argument("--link-lost-exit-s", type=float, default=0.0, help="end after this long without the operator's PC (default: 60 sim, 10 real)")
+    ap.add_argument("--first-link-s", type=float, default=60.0,
+                    help="the operator's PC must first connect within this long of the start (its tunnel and sender start after this "
+                         "program; over the NERO's slow link that took more than 10 s, 2026-12-09); after that --link-lost-exit-s counts")
     ap.add_argument("--park-speed", type=float, default=0.3, help="joint speed while lowering to rest, rad/s")
     ap.add_argument("--park-timeout-s", type=float, default=40.0)
     ap.add_argument("--nero-end", choices=("park", "ready"), default="park",
@@ -131,7 +134,7 @@ def main(argv: list[str] | None = None) -> int:
         a.link_lost_exit_s = 10.0 if real else 60.0
     if not (0.1 <= a.scale <= 1.5 and -180 <= a.operator_yaw <= 180 and 100 <= a.input_fresh_ms <= 500 and a.duration >= 0
             and 0.05 <= a.park_speed <= 0.6 and 5 <= a.park_timeout_s <= 120 and 2 <= a.link_lost_exit_s <= 600
-            and 0.05 <= a.route_speed <= 1.2 and 0.02 <= a.route_tool_speed <= 0.30):  # fmt: skip
+            and 0.05 <= a.route_speed <= 1.2 and 0.02 <= a.route_tool_speed <= 0.30 and 2 <= a.first_link_s <= 600):  # fmt: skip
         print("error: argument outside its allowed range", file=sys.stderr)
         return 2
     go = None
@@ -409,12 +412,14 @@ def main(argv: list[str] | None = None) -> int:
     for th in threads:
         th.start()
     print(f"{banner}. Listening on 127.0.0.1:{server.port}; view on 127.0.0.1:{a.view_port}. Left hand -> left arm, right hand -> right arm.", flush=True)
-    last_link, park_t0, warned, fold_t0, ret_t0 = 0.0, None, 0, 0.0, None
+    last_link, park_t0, warned, fold_t0, ret_t0, ever_linked = 0.0, None, 0, 0.0, None, False
     while True:
         closing.wait(0.5)
         t = (time.monotonic_ns() - start) / 1e9
         if last["connected"]:
-            last_link = t
+            last_link, ever_linked = t, True
+        # until the operator's PC has connected once, the longer first-link allowance (the arms hold meanwhile)
+        link_limit = a.link_lost_exit_s if ever_linked else max(a.link_lost_exit_s, a.first_link_s)
         if phase[0] == "teleop" and real and nero and not control.fault:
             try:  # the lab helper's own watchdogs stopped an arm: both arms stop here too, latched, with its reason
                 hf = pair.helper_faults()
@@ -441,7 +446,8 @@ def main(argv: list[str] | None = None) -> int:
         if phase[0] == "teleop":
             why = ("stopped by the operator" if stops[0] else ended[0] or
                    ("time limit" if a.duration and t >= a.duration else
-                    f"no connection from the operator's PC for {a.link_lost_exit_s:g} s" if t - last_link >= a.link_lost_exit_s else ""))  # fmt: skip
+                    (f"no connection from the operator's PC for {a.link_lost_exit_s:g} s" if ever_linked else
+                     f"the operator's PC did not connect within {link_limit:g} s of the start") if t - last_link >= link_limit else ""))  # fmt: skip
             if why:
                 ended[0] = why
                 if episodes is not None:
