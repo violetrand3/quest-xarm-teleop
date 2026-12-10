@@ -31,9 +31,14 @@ LEFT = ArmSetup("left", "can0", (0.0, BASE_SPACING / 2, 0.0), math.pi, (BOX_NEAR
 RIGHT = ArmSetup("right", "can1", (0.0, -BASE_SPACING / 2, 0.0), math.pi, (BOX_NEAR, BOX_FAR, -0.90, BOX_MID, 0.0, BOX_TOP))
 ARMS = (LEFT, RIGHT)
 
-# The ready pose (RoboCore's named pose `ready`, both arms): the gripper over the desk in front of the arm. The
-# simulation starts there, and a session ends there (the real arms are then parked by the lab's helper).
-READY = [math.radians(v) for v in (0.9, 24.6, -1.3, 87.1, -8.3, -21.2, 66.6)]
+# The ready pose (both arms): the gripper 0.30 m over the desk, 0.38 m in front of the arm. The simulation starts
+# there, and a session ends there (the real arms are then parked by the lab's helper). Until 2026-12-10 it was
+# RoboCore's named pose `ready` (READY_LOW: the gripper straight down, 0.16 m over the desk): coming down into it at
+# a session's start, an arm hit a thing standing there. The same spot 0.14 m higher, by the shoulder and the elbow
+# alone (joints 2 and 4); the gripper then leans 22 deg forward, because straight down joint 7 is at its end stop
+# from 0.25 m up. A route saved before starts at READY_LOW: it got READY as a new first point.
+READY_LOW = [math.radians(v) for v in (0.9, 24.6, -1.3, 87.1, -8.3, -21.2, 66.6)]
+READY = [0.015708, 0.157963, -0.022689, 1.399296, -0.144862, -0.37001, 1.162389]  # deg: 0.9, 9.1, -1.3, 80.2, -8.3, -21.2, 66.6
 
 # Speed levels, named by the tool's top speed in cm/s: (tool m/s, turn deg/s, joint rad/s, gripper opening/s,
 # clearance m). The real arms' helper (RoboCore's nero_side.py) walks every joint at no more than 0.35 rad/s

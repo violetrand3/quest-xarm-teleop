@@ -104,6 +104,11 @@ and an arm that does not follow at all is held after 3 s with a message (2026-12
 rest pose, followed nothing for about 0.7 s; the first version of the walk ran on and the helper stopped the arm). Recording: right thumb A starts a demo and saves it, B
 discards it; the demos are in ~/nero-teleop/episodes/<session>/ on the lab PC (copied to this PC with the videos).
 
+- The ready pose (2026-12-10): the gripper 0.30 m over the desk, 0.38 m in front of each arm, leaning 22 deg forward
+  (`READY` in scripts/nero_setup.py; joints 0.9, 9.1, -1.3, 80.2, -8.3, -21.2, 66.6 deg). Before, it was RoboCore's
+  `ready`, 0.16 m over the desk: at a session's start an arm came down into a thing standing there. Straight down the
+  gripper reaches 0.25 m there at most (joint 7 at its end stop), so the higher pose leans. Not yet run on the arms
+  when this was written. Each saved route got the new pose as its first point; its second point is the old one.
 - When the helper stops an arm, both arms stop here too (latched, its reason on the status line). Look at the arm;
   on the lab PC `tele.sh clear <arm>` and `tele.sh on <arm>`; then Enter in the session's terminal re-engages.
 - Ending (Ctrl-C, scripts/teleop stop, the link lost, a fault): both arms go back to ready, then the lab's helper folds

@@ -15,6 +15,31 @@
   {
    "q": [
     0.015708,
+    0.157963,
+    -0.022689,
+    1.399296,
+    -0.144862,
+    -0.37001,
+    1.162389
+   ],
+   "tool": {
+    "xyz_m": [
+     0.38,
+     0.4471,
+     0.3
+    ],
+    "quat_xyzw": [
+     -0.19098,
+     0.96199,
+     -0.03613,
+     0.19184
+    ]
+   },
+   "grip": 1.0
+  },
+  {
+   "q": [
+    0.015708,
     0.429351,
     -0.022689,
     1.520182,
@@ -312,5 +337,6 @@
    },
    "grip": 1.0
   }
- ]
+ ],
+ "edited": "2026-12-10: the ready pose was raised to 0.30 m; that pose added as the first point (the second point is the ready pose it was recorded from)"
 }
