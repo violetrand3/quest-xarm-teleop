@@ -65,11 +65,15 @@ case "$NERO" in 1)
   # gives the table 142, 1% clipped, steady (gain 30 and up washes the white table out).
   # The left wrist's view takes the bright light: a fixed 10 ms washed it out even at gain 0, so it stayed automatic.
   # 2026-12-10: the flickering lights are gone and the lab is brighter. The right wrist's fixed 10 ms / gain 27 came
-  # out 84% pure white; on automatic both units are steady (picture-to-picture change 0.3 of 255). So both are
-  # automatic now, with the camera's own brightness raised to 28 so that they look like the D415's picture below
-  # (average 149 and 157 of 255, the white table 212 and 234, nothing clipped; brightness 0 gave 118 and 126, and 48
-  # clipped 15% of the left one). NERO_CAM_CTRLS changes either.
-  W="power_line_frequency:1,backlight_compensation:0,exposure_auto:3,gain:32,brightness:28"
+  # out 84% pure white. Automatic exposure was tried the same day (with the camera's brightness at 28) and dropped:
+  # it sits at exposure 3 and, with its gain at 0, has only whole exposure steps left, so when the view got brighter
+  # it jumped between steps 3 and 4 on every picture (brightness 102 to 178 of 255, a change of 36 from one picture to
+  # the next). A fixed exposure is steady at every step now (change 0.3-0.6). Both units: exposure 4, gain 0, the
+  # camera's brightness 0: average 187 (right) and 161 (left) of 255, the white table 247, 2-3% clipped. Exposure 3
+  # is the darker step (136 and 110; with gain 16 it equals step 4); 8 and up wash the picture out (64% clipped).
+  # Raising the camera's brightness instead (44 at exposure 3) gives the same average but greys the blacks.
+  # NERO_CAM_CTRLS changes either (the order matters: manual exposure before its time).
+  W="power_line_frequency:1,backlight_compensation:0,exposure_auto:1,exposure_absolute:4,gain:0,brightness:0"
   YAM_CAM_CTRLS=${NERO_CAM_CTRLS-left_wrist=$W right_wrist=$W}
   YAM_STEREO=${NERO_STEREO-depth}
   export YAM_HEADSET=${NERO_HEADSET:-web} YAM_DEPTH_CAMERA=depth_camera_nero.json
