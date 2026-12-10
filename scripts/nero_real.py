@@ -316,11 +316,14 @@ class RealNeroPair(SimNeroPair):
                 out[n] = "folding into rest" + (f", {math.degrees(togo):.0f} deg to go" if togo is not None else "")
         return out
 
-    def helper_faults(self) -> dict[str, str]:
-        """{arm: why} for every arm the helper has stopped (its watchdogs), or that is no longer engaged."""
+    def helper_faults(self, need_engaged: bool = True) -> dict[str, str]:
+        """{arm: why} for every arm the helper has stopped (its watchdogs), or that is no longer engaged.
+        `need_engaged=False` (the operator's Enter): an arm that is on and free of faults but not engaged is not a
+        reason, engage_all takes it back. After the arm's own collision stop the motors are off; `tele.sh on` then
+        leaves it on and not engaged, and until 2026-12-10 Enter was refused for that for ever."""
         out = {}
-        for n, a in self._read().items():
-            if n in self.names and (a.get("phase") != "running" or not a.get("engaged")):
+        for n, a in self._read(fresh=not need_engaged).items():
+            if n in self.names and (a.get("phase") != "running" or a.get("fault") or (need_engaged and not a.get("engaged"))):
                 out[n] = a.get("fault") or f"phase {a.get('phase')}, {'engaged' if a.get('engaged') else 'not engaged'}"
         return out
 

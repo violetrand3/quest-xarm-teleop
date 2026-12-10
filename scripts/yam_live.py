@@ -330,7 +330,7 @@ def main(argv: list[str] | None = None) -> int:
                     views = channel.hand_views()
                     if ack.is_set():
                         ack.clear()
-                        hf = pair.helper_faults() if real and nero else {}
+                        hf = pair.helper_faults(need_engaged=False) if real and nero else {}
                         e = "" if hf or not (real and nero) else pair.engage_all()
                         if hf or e:  # the NERO helper still stops an arm: the operator clears it on the lab PC first
                             print("not acknowledged: " + (e or "; ".join(f"{n} arm: {w}" for n, w in hf.items())
