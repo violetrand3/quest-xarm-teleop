@@ -59,6 +59,8 @@ CTRLS = {"exposure_auto": 0x9A0901, "exposure_absolute": 0x9A0902, "exposure_aut
          # the view flickers (2026-12-07). power_line_frequency 1 = 50 Hz keeps the automatic exposure to such times
          # (RoboCore's camera helper sets the same; python/dev/uvc_stereo.py set_controls)
          "power_line_frequency": 0x980918, "backlight_compensation": 0x98091C, "gain": 0x980913,
+         # the camera's own brightness (-64..64 on the AR0144 units): shifts the picture, the automatic exposure stays on
+         "brightness": 0x980900,
          "white_balance_automatic": 0x98090C, "white_balance_temperature": 0x98091A}  # fmt: skip
 
 

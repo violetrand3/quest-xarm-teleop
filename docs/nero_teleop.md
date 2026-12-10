@@ -154,6 +154,13 @@ also runs the lab's light-band filter (`--stabilize-light`, scripts/main_light_f
 steady, the table at 142 of 255); the left one stays automatic. Options for the lights: the doc "NERO lab lights
 and camera flicker: what to do" (2026-12-07).
 
+Since 2026-12-10 (the flickering lights are gone and the lab is brighter) the defaults are: the D415 at a fixed 10 ms
+with gain 48 and without the light-band filter, which drew patches around whatever moved (average 158 of 255, the
+white table 227, 0.8% clipped; its automatic exposure gave 117 and 171); both wrist units automatic with the camera's
+own brightness at 28, to look like the D415's picture (average 149 and 157; the right one's old fixed exposure was
+84% pure white in this light). `NERO_RGBD_ARGS` and `NERO_CAM_CTRLS` in the settings change them; a camera forgets
+them when it loses power, so they are set at every start of the camera programs.
+
 The cameras can be used by one program at a time: RoboCore's stack and its camera helper (uvc_stereo.py, rscam) must
 be stopped first (`tele.sh stop` on the lab PC, after `park`).
 

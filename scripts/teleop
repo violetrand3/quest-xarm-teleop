@@ -63,21 +63,26 @@ case "$NERO" in 1)
   # settings since): this unit's exposure moves in steps (4-6, 8-15, 20 and up), only 8-15 is steady (1% change from
   # picture to picture; 20 and up 7-10%), and the picture clips at about 184 of 255: exposure_absolute 10 with gain 27
   # gives the table 142, 1% clipped, steady (gain 30 and up washes the white table out).
-  # The left wrist's view takes the bright light: a fixed 10 ms washed it out even at gain 0, so it stays automatic
-  # (it flickers while that light is on). NERO_CAM_CTRLS changes either.
-  W="power_line_frequency:1,backlight_compensation:0,exposure_auto:3,gain:32"
-  W10="power_line_frequency:1,backlight_compensation:0,exposure_auto:1,exposure_absolute:10,gain:27"
-  YAM_CAM_CTRLS=${NERO_CAM_CTRLS-left_wrist=$W right_wrist=$W10}
+  # The left wrist's view takes the bright light: a fixed 10 ms washed it out even at gain 0, so it stayed automatic.
+  # 2026-12-10: the flickering lights are gone and the lab is brighter. The right wrist's fixed 10 ms / gain 27 came
+  # out 84% pure white; on automatic both units are steady (picture-to-picture change 0.3 of 255). So both are
+  # automatic now, with the camera's own brightness raised to 28 so that they look like the D415's picture below
+  # (average 149 and 157 of 255, the white table 212 and 234, nothing clipped; brightness 0 gave 118 and 126, and 48
+  # clipped 15% of the left one). NERO_CAM_CTRLS changes either.
+  W="power_line_frequency:1,backlight_compensation:0,exposure_auto:3,gain:32,brightness:28"
+  YAM_CAM_CTRLS=${NERO_CAM_CTRLS-left_wrist=$W right_wrist=$W}
   YAM_STEREO=${NERO_STEREO-depth}
   export YAM_HEADSET=${NERO_HEADSET:-web} YAM_DEPTH_CAMERA=depth_camera_nero.json
   CAM_PY=$YAM_PYTHON; CAM_ENV="PATH=\$HOME/$LAB_DIR/.venv-nero/bin:\$PATH"
-  # The D415: automatic exposure, its anti-flicker off (on, it kept the exposure at 10 ms or more: washed out), RoboCore's
-  # white balance (real.json). Measured 2026-12-07: a light in its view flickers at 100 Hz, which a short exposure
-  # shows as bands rolling down the picture; a fixed 10 ms removes them (--exposure-ms 10) but washes the picture out
-  # at any gain in the lab's light. Use it where the light is dimmer (or with a grey filter on the lens).
-  # --stabilize-light: the lab's light-band filter (scripts/main_light_filter.py, made at the lab 2026-12-07): fewer
-  # moving bands, about 43 ms more per picture on the lab PC. NERO_RGBD_ARGS=" --power-line off --wb 6500" leaves it out.
-  RGBD_EXTRA=${NERO_RGBD_ARGS- --power-line off --wb 6500 --stabilize-light}
+  # The D415: its anti-flicker off, RoboCore's white balance (real.json), and a fixed exposure of 10 ms with gain 48.
+  # 2026-12-07 a light in its view flickered at 100 Hz (bands rolling down the picture) and a fixed 10 ms washed the
+  # picture out, so it ran automatic with the lab's light-band filter (--stabilize-light, scripts/main_light_filter.py).
+  # 2026-12-09/10: those lights are gone. The filter is left out (it drew patches around whatever moved), and the
+  # automatic exposure came out dim (it aims at a middle grey, and the white table fills the picture: average 117 of
+  # 255, the table 171). Measured 2026-12-10 at 10 ms: gain 48 gives average 158, the table 227, 0.8% clipped, no
+  # bands; gain 56 the table 237 with 2% clipped; 20 ms and longer wash it out (35% and more clipped).
+  # NERO_RGBD_ARGS=" --power-line off --wb 6500" is the automatic exposure again; add --stabilize-light for the filter.
+  RGBD_EXTRA=${NERO_RGBD_ARGS- --power-line off --wb 6500 --exposure-ms 10 --gain 48}
   ;;
 esac
 LOCAL_INSTALLS=0; case "${1:-}" in sync|nero-sync) LOCAL_INSTALLS=1;; esac   # these may find nothing installed yet
