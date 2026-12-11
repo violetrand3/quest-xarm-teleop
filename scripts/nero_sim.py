@@ -20,7 +20,9 @@ Clearance: one MuJoCo model of the whole cell (its collision shapes, RoboCore's)
 
 from __future__ import annotations
 
+import functools
 import math
+import threading
 from pathlib import Path
 from typing import Mapping, Sequence
 
@@ -67,11 +69,26 @@ def load_cell(cell: Path) -> mujoco.MjModel:
     return spec.compile()
 
 
+def _one_at_a_time(f):
+    """The MuJoCo data these methods share (the IK's and FK's configurations, the clearance model) is used by one
+    thread at a time. The control step (scheduler thread) and the status line (main thread: the saved routes' "where
+    is the arm") both call fk; at the same time on one MjData, mink's update raced (2026-12-11, 21:39: "mj_makeConstraint:
+    nefc under-allocation", the live program died in the middle of a session)."""
+
+    @functools.wraps(f)
+    def g(self, *a, **k):
+        with self._mj:
+            return f(self, *a, **k)
+
+    return g
+
+
 class SimNeroPair:
     sim = True
     n_arm = N_ARM
 
     def __init__(self, arms: Sequence[ArmSetup], lim: Limits, cell: Path, ik_iters: int = 15):  # 15: the slowest steps stay under half the 20 ms period
+        self._mj = threading.RLock()  # see _one_at_a_time
         self.lim, self.ik_iters = lim, ik_iters
         self.arms = {a.name: a for a in arms}
         self.names = tuple(self.arms)
@@ -130,11 +147,13 @@ class SimNeroPair:
         q[self.fadr[name]] = self.slide[0] + grip * (self.slide[1] - self.slide[0])
         return q
 
+    @_one_at_a_time
     def fk(self, name: str, q7: Sequence[float]) -> tuple:
         c = self.cfg[name]
         c.update(self._full(name, q7))
         return T_to_pose(c.get_transform_frame_to_world(self.site[name], "site").as_matrix())
 
+    @_one_at_a_time
     def solve(self, name: str, pose: Sequence, q7_init: Sequence[float], orientation_cost: float = 1.0) -> tuple[list[float], float, float]:
         """-> (joints, position error m, orientation error rad). orientation_cost < 1 lets the orientation give way
         to the position when both cannot be reached."""
@@ -177,6 +196,7 @@ class SimNeroPair:
         mujoco.mj_kinematics(self.cm, d)
         mujoco.mj_collision(self.cm, d)
 
+    @_one_at_a_time
     def clearance_problems(self, q_by_name: Mapping[str, Sequence[float]]) -> dict[str, float]:
         self._set_clearance(q_by_name)
         out: dict[str, float] = {}
@@ -190,6 +210,7 @@ class SimNeroPair:
                 out[what] = float(c.dist)
         return out
 
+    @_one_at_a_time
     def approach_direction(self, q_by_name: Mapping[str, Sequence[float]], name: str) -> tuple | None:
         """As yam_sim: the direction (unit vector, world frame) in which arm `name` gets further from the OTHER arm
         where the two are closest and closer than allowed; None if they are not."""
