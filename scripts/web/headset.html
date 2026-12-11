@@ -375,7 +375,7 @@ function drawStatus() {
   g.fillStyle = "#fff"; g.font = "600 34px system-ui, sans-serif"; g.textBaseline = "top";
   const now = performance.now();
   const cams = panels.map((p) => p.key + (now - p.lastMs < 1500 ? "" : " (no picture)")).join("   ");
-  g.fillText((linkUp ? "" : "NOT CONNECTED to the PC.   ") + (stopped ? "STOPPED: press Enter on the PC when it is safe" : cams), 20, 14);
+  g.fillText((linkUp ? "" : "NOT CONNECTED to the PC.   ") + (stopped ? "STOPPED: when it is safe, press Enter on the PC or hold X+Y" : cams), 20, 14);
   g.font = "26px system-ui, sans-serif"; g.fillStyle = "#cde";
   const words = statusText.split(" "); let line = "", y = 62;
   for (const w of words) {

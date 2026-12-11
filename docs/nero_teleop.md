@@ -65,6 +65,9 @@ scripts/teleop nero-record                                      # or nero-try; C
 - When the helper stops an arm, the session's terminal prints the two commands that clear it
   (`~/shamir-teleop/tele.sh clear <arm> && ~/shamir-teleop/tele.sh on <arm>`): run them in a second terminal after
   looking at the arm, then press Enter in the session's terminal. `scripts/teleop stop` from a second terminal ends it.
+- Instead of Enter, from the headset: hold **X and Y on the left controller together for 1.5 s** (2026-12-11). It
+  does exactly what Enter does: after the view is lined up again (Meta button) and after a red strip. Look at the arms
+  first. The lab helper's own stops still need `tele.sh clear` / `tele.sh on` on the PC first.
 - Demos and their videos stay on the lab PC: ~/nero-teleop/episodes/<session>/, and a copy in the checkout's
   data/episodes/<session>/.
 - One session at a time: a session started from a laptop and one at the lab PC refuse to run together.

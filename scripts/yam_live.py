@@ -24,7 +24,8 @@ saved before from home to a named spot and back, and records new ones; when the 
 goes home along its route, then the lowering starts. --go ARM:WHERE (scripts/teleop nero-go, no headset): one arm goes
 along its saved route to a spot, or home, and the program ends with both arms holding where they are (no lowering);
 Ctrl-C stops the move where the arm is.
-SIGUSR1 (Enter in the operator's terminal) acknowledges latched hand problems (e.g. a headset reference change) and a
+SIGUSR1 (Enter in the operator's terminal), or X and Y held together on the left controller for 1.5 s
+(yam_teleop.ControllerAck), acknowledges latched hand problems (e.g. a headset reference change) and a
 stopped-arms fault: the arms keep holding; a hand is released and pressed again to move its arm.
 Console: one status line every 0.5 s; "ENDING: <why>" when it ends by itself; a JSON result line last.
 """
@@ -53,7 +54,7 @@ from teleop_input import ChannelReceiverState
 from yam_control import BimanualControl
 from yam_input import BimanualChannel
 from yam_setup import ARMS, SPEEDS, limits_at
-from yam_teleop import YamTeleop
+from yam_teleop import ControllerAck, YamTeleop
 
 WORK = [0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0]  # simulation start: elbow bent, gripper forward and open
 PORT, VIEW_PORT = 28766, 28767  # loopback on the lab host; not the xArm teleop's 28765, not 8765
@@ -288,6 +289,7 @@ def main(argv: list[str] | None = None) -> int:
                             "btn_a": None if rs is None else rs.a, "btn_b": None if rs is None else rs.b})  # fmt: skip
         last_t[0] = now
     closing, ack = threading.Event(), threading.Event()
+    button_ack = ControllerAck()  # X+Y held on the left controller: as Enter
     stops = [0]
     phase = ["teleop"]  # teleop -> (ending -> returning: arms at a saved spot go home along its route) -> parking -> parked, or -> holding
     last: dict[str, Any] = {"reports": None, "connected": False, "steps": 0, "park": {}}
@@ -328,6 +330,9 @@ def main(argv: list[str] | None = None) -> int:
                     phase[0] = "done"
                 elif phase[0] == "teleop":
                     views = channel.hand_views()
+                    if button_ack.update(views["left"].sample if views.get("left") is not None else None, now):
+                        print("X+Y held on the left controller: acknowledging, as Enter does", flush=True)
+                        ack.set()
                     if ack.is_set():
                         ack.clear()
                         hf = pair.helper_faults(need_engaged=False) if real and nero else {}

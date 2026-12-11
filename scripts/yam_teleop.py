@@ -38,6 +38,7 @@ R_WORLD_FROM_LOCAL = ((0.0, 0.0, -1.0), (-1.0, 0.0, 0.0), (0.0, 1.0, 0.0))  # LO
 PICKUP = 0.1
 RESUME_S = 2.0  # a stall longer than this needs the usual release and press
 RESUMABLE = ("input_stale",)
+ACK_HOLD_S = 1.5  # X and Y on the left controller held together this long: as Enter in the session's terminal
 
 
 def world_from_local(operator_yaw_deg: float) -> tuple:
@@ -70,6 +71,36 @@ class HandReport:
     arm: str  # the arm's state from BimanualControl
     gripper: str  # "following" / "waiting for the trigger to match" / "no input"
     notes: list[str] = field(default_factory=list)
+
+
+class ControllerAck:
+    """X and Y on the LEFT controller held together for ACK_HOLD_S: the operator's acknowledgement from the headset,
+    the same as Enter in the session's terminal (latched hand problems such as a reference change, and the stopped-arms
+    fault; the lab helper's own stops still need tele.sh first). Added 2026-12-11: the operator alone in the headset
+    could not reach the PC, and the grips stayed latched. Fires once per hold: both buttons must be seen released
+    before it can fire again. A missing value or a picture of the buttons older than fresh_ms is never a press, and
+    a gap in the input restarts the count (but does not re-arm it). Nothing engages by it: a hand is still released
+    and pressed again to move its arm."""
+
+    def __init__(self, hold_s: float = ACK_HOLD_S, fresh_ms: float = 300.0):
+        self.hold_ns, self.fresh_ns = int(hold_s * 1e9), int(fresh_ms * 1e6)
+        self.since: int | None = None
+        self.fired = False
+
+    def update(self, sample, now_ns: int) -> bool:
+        """`sample`: the left hand's newest InputSample (its a = X, b = Y) or None. True once per long hold."""
+        if sample is None or now_ns - sample.arrival_ns > self.fresh_ns or sample.a is None or sample.b is None:
+            self.since = None  # unknown: not held, but not a release either
+            return False
+        if not (sample.a and sample.b):
+            self.since, self.fired = None, False
+            return False
+        if self.since is None:
+            self.since = now_ns
+        if not self.fired and now_ns - self.since >= self.hold_ns:
+            self.fired = True
+            return True
+        return False
 
 
 class YamTeleop:
@@ -133,7 +164,7 @@ class YamTeleop:
                 self.eng[h].disengage("; ".join(r.notes) or r.state, False)
             extra = []
             if self.eng[h].state == "FAULT_LATCHED":
-                extra = [f"latched ({self.eng[h].blocked.replace('acknowledgement required: ', '')}): press Enter after checking the headset's view"]
+                extra = [f"latched ({self.eng[h].blocked.replace('acknowledgement required: ', '')}): after checking the headset's view, press Enter or hold X+Y (left controller) {ACK_HOLD_S:g} s"]
             clutch = "STALLED" if self.stalled[h] is not None else self.eng[h].state
             out[h] = HandReport(clutch, r.state, grip_state[h], notes[h] + r.notes + extra)
         return out
