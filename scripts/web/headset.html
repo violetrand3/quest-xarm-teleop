@@ -419,6 +419,19 @@ function drawPanels(viewProj, anchor, eye) {   // eye: "left" or "right" (which 
 }
 
 // ---- the camera pictures: the relay's MJPEG streams, newest picture only ---------------------------------------------
+async function decodeNext(p) {   // unpacks p.next (the newest picture not yet unpacked) and any that came meanwhile
+  p.decoding = true;
+  while (p.next) {
+    const jpeg = p.next; p.next = null;
+    try {
+      const bmp = await createImageBitmap(new Blob([jpeg], { type: "image/jpeg" }));
+      if (p.pending) p.pending.close();
+      p.pending = bmp; p.frames++; p.lastMs = performance.now();
+    } catch (e) { /* a damaged picture: wait for the next */ }
+  }
+  p.decoding = false;
+}
+
 async function pump(p) {
   const find = (buf, from) => { for (let i = from; i + 3 < buf.length; i++) if (buf[i] === 13 && buf[i + 1] === 10 && buf[i + 2] === 13 && buf[i + 3] === 10) return i; return -1; };
   for (;;) {
@@ -439,12 +452,12 @@ async function pump(p) {
           if (!m) { buf = buf.subarray(h + 4); continue; }
           const n = Number(m[1]);
           if (buf.length < h + 4 + n) break;
-          const jpeg = buf.slice(h + 4, h + 4 + n); buf = buf.subarray(h + 4 + n);
-          try {
-            const bmp = await createImageBitmap(new Blob([jpeg], { type: "image/jpeg" }));
-            if (p.pending) p.pending.close();
-            p.pending = bmp; p.frames++; p.lastMs = performance.now();
-          } catch (e) { /* a damaged picture: wait for the next */ }
+          // Unpacked one at a time, and the reading never waits for it: a picture that comes while one is being
+          // unpacked waits as `next`, and a newer one replaces it. Awaiting every picture here let the stream back up
+          // in the tunnel when the headset unpacked slower than they came (2026-12-11, the 2560-wide 3D scene): every
+          // picture then came late, more and more, like a slow internet link.
+          p.next = buf.slice(h + 4, h + 4 + n); buf = buf.subarray(h + 4 + n);
+          if (!p.decoding) decodeNext(p);
         }
       }
     } catch (e) { /* the view is not running, or the tunnel dropped: try again */ }
