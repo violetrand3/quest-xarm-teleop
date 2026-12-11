@@ -89,13 +89,14 @@ def scenarios(pair, lim: Limits) -> list[tuple[str, bool, str]]:
     out.append(("follows a 6 cm move", e < 0.002 and r.max_step("left") <= v + 1e-4,
                 f"ends {e * 1000:.1f} mm from the target; fastest step {r.max_step('left') * 1000:.1f} mm (limit {v * 1000:.1f})"))
 
-    # the box ceiling, lowered to 0.25 m (pointing down the NERO's grasp point cannot get much above 0.3 m)
-    low_top = [dataclasses.replace(a, box=a.box[:5] + (0.25,)) for a in ARMS]
+    # the box ceiling, lowered to 0.35 m: 5 cm over the ready pose (0.30 m since 2026-12-10; it was 0.25 over the
+    # ready pose at 0.16)
+    low_top = [dataclasses.replace(a, box=a.box[:5] + (0.35,)) for a in ARMS]
     r = Run(pair, arms=low_top, lim=lim)
     r.go(steps_for(lim, 0.2), lambda k: {"left": Request(moved(r.start["left"], dz=0.3))})
     z = r.tool("left")[0][2]
-    out.append(("stops at the box ceiling", abs(z - 0.25) < 0.003 and "at the box edge" in r.notes("left"),
-                f"grasp point at z {z * 1000:.0f} mm, box top 250 mm"))
+    out.append(("stops at the box ceiling", abs(z - 0.35) < 0.003 and "at the box edge" in r.notes("left"),
+                f"grasp point at z {z * 1000:.0f} mm, box top 350 mm"))
 
     r = Run(pair, lim=lim)
     r.go(5, lambda k: {"left": Request(moved(r.start["left"], dx=0.004 * k + (0.12 if k == 4 else 0)))})
@@ -116,18 +117,19 @@ def scenarios(pair, lim: Limits) -> list[tuple[str, bool, str]]:
     # only about 0.45 m sideways, so the two grasp points barely meet in the middle; the sliding is the same code,
     # checked on the YAM.)
 
-    # the desk: the box floor below the desk, the hand goes 30 cm down
+    # the desk: the box floor below the desk, the hand goes 45 cm down (the ready pose is 0.30 m over the desk)
     low = [dataclasses.replace(a, box=a.box[:4] + (-0.20, a.box[5])) for a in ARMS]
     r = Run(pair, arms=low, lim=lim)
-    r.go(steps_for(lim, 0.3, 100), lambda k: {"left": Request(moved(r.start["left"], dz=-0.3))})
+    r.go(steps_for(lim, 0.45, 100), lambda k: {"left": Request(moved(r.start["left"], dz=-0.45))})
     desk = [w for p in r.problems for w in p if "table" in w]
     out.append(("stops at the desk when the box allows lower", not desk and bool({"too close", "sliding along the table"} & r.notes("left")),
                 f"grasp point stopped at z {r.tool('left')[0][2] * 1000:.0f} mm" + (f"; problems: {desk[:2]}" if desk else "")))
 
-    # the hand goes below the desk and 8 cm forward at once: the fingertips come down to the desk and slide along it
+    # the hand goes below the desk (0.40 m down from the ready pose at 0.30) and 8 cm forward at once: the fingertips
+    # come down to the desk and slide along it
     r = Run(pair, arms=low, lim=lim)
-    n_steps = steps_for(lim, 0.3, 100)
-    r.go(n_steps, lambda k: {"left": Request(moved(r.start["left"], dx=0.08 * min(1.0, k / (n_steps - 80)), dz=-0.25 * min(1.0, k / (n_steps - 80))))})
+    n_steps = steps_for(lim, 0.45, 100)
+    r.go(n_steps, lambda k: {"left": Request(moved(r.start["left"], dx=0.08 * min(1.0, k / (n_steps - 80)), dz=-0.40 * min(1.0, k / (n_steps - 80))))})
     desk = [w for p in r.problems for w in p if "table" in w]
     x = r.tool("left")[0][0] - r.start["left"][0][0]
     out.append(("slides along the desk when the hand goes below it", not desk and abs(x - 0.08) < 0.01 and "sliding along the table" in r.notes("left"),
@@ -189,7 +191,10 @@ def scenarios(pair, lim: Limits) -> list[tuple[str, bool, str]]:
         worst = max(worst, dist(r.tool("left")[0], goal[0]))
         gave += "wrist at its limit" in r.notes("left")
         short.append(f"{math.degrees(q_angle(r.tool('left')[1], turned[1])):.0f}")
-    out.append(("a turn past the wrist's range: the grasp point still follows", worst < lim.reach_tol + 0.002 and gave >= 1,
+    # 7 mm more than the tolerance (it was 2): from the ready pose at 0.30 m (2026-12-10: joint 7 is nearer its end
+    # there) the grasp point ends up to 11.1 mm from the hand's in these impossible turns, at the levels 7.5 and 15;
+    # from the pose at 0.16 m it stayed within 7.
+    out.append(("a turn past the wrist's range: the grasp point still follows", worst < lim.reach_tol + 0.007 and gave >= 1,
                 f"grasp point at most {worst * 1000:.1f} mm from the hand's; the angle gave way for {gave} of 3 turns "
                 f"(gripper angle short by {', '.join(short)} deg)"))
 
