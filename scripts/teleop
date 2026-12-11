@@ -453,6 +453,28 @@ ask() {   # ask "<question>" -> the typed answer in $ANS (spaces and stray contr
   ANS=$(printf '%s' "$ANS" | tr -d '\000-\037\177' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
   CONFIRM_TEXT="$CONFIRM_TEXT Q: $1 A (typed): \"$ANS\"."
 }
+nero_helper() {   # JOINT_SPEED: the lab's arm helper runs, and at least that fast. Starts it when it does not run; restarts it
+  # faster when its joint cap is too low AND no arm's motors are on AND no session runs (then nothing can move or drop).
+  # Anything else is left as it is: nero_pre then says what is wrong. Prints one line when it did something.
+  ssh "${SSHO[@]}" "$LAB_HOST" "bash -s $1" <<'SH' 2>&1 | tail -3
+need=$1; cd ~/shamir-teleop 2>/dev/null || exit 0
+pid=$(cat run/nero.pid 2>/dev/null); [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || pid=""
+if [ -n "$pid" ]; then
+  vmax=$(tr '\0' '\n' < /proc/$pid/environ | sed -n 's/^NERO_VMAX=//p'); vmax=${vmax:-0.35}
+  awk "BEGIN{exit !($need > $vmax + 1e-6)}" || exit 0
+  pgrep -f '[y]am_live' > /dev/null && exit 0
+  st=$(./tele.sh status 2>/dev/null | grep -E '^(left|right) ')
+  [ "$(printf '%s\n' "$st" | grep -c 'motors off')" = 2 ] || exit 0
+  cp -p run/nero.log "run/nero.log.before-$(date +%m%d-%H%M)" 2>/dev/null
+fi
+source .teleop-env > /dev/null 2>&1; cd ~/shamir-teleop
+export NERO_GRIP_SPEED=${NERO_GRIP_SPEED:-0.1} NERO_VMAX=0.7 NERO_SPEED_PCT=50
+[ -n "$pid" ] && python/dev/helpers.sh stop nero > /dev/null 2>&1
+python/dev/helpers.sh start nero > /dev/null 2>&1
+for i in 1 2 3 4 5 6 7 8 9 10; do sleep 1; ./tele.sh status 2>/dev/null | grep -cE '^(left|right) (ready|running)' | grep -q 2 && break; done
+echo "The lab's arm helper was $([ -n "$pid" ] && echo "restarted (its joint cap was $vmax rad/s, this speed level needs $need)" || echo started): joint cap 0.7 rad/s, motors off."
+SH
+}
 nero_pre() {   # JOINT_SPEED [spots]: read-only on the NERO PC; prints OK, or what is wrong: the lab's helper runs (at least
   # that fast), both arms report and are free of faults, nothing else would command them; with `spots`, also that no arm
   # that is on stands at a saved spot (a session's start walks an arm straight to ready, not along its route)
@@ -702,7 +724,8 @@ SETUP
     lab "test -f $YAM_CELL/scene.xml" || die "RoboCore's compiled cell of the lab is not where NERO_CELL says ($YAM_CELL) on $LAB_HOST"
     # read-only: the helper runs, both arms report and are free of faults (an arm that is off is switched on after the
     # operator's go, below), nothing else would command them, no arm that is on stands at a saved spot
-    pre=$(nero_pre "$(case "${YAM_SPEED:-7.5}" in 15) echo 0.70;; 10) echo 0.50;; *) echo 0.35;; esac)" spots)   # the level's joint speed (nero_setup.SPEEDS)
+    NEED=$(case "${YAM_SPEED:-7.5}" in 15) echo 0.70;; 10) echo 0.50;; *) echo 0.35;; esac); nero_helper "$NEED"
+    pre=$(nero_pre "$NEED" spots)   # the level's joint speed (nero_setup.SPEEDS)
     [ "$pre" = OK ] || die "not ready on the lab PC:
 $pre"
     echo
@@ -753,7 +776,7 @@ Look at the arms. Nothing else was started; an arm that moved holds where it is 
     lab "test -x $YAM_PYTHON" || die "no NERO environment on $LAB_HOST ($YAM_PYTHON): scripts/teleop nero-setup first"
     lab "test -f $YAM_CELL/scene.xml" || die "RoboCore's compiled cell of the lab is not where NERO_CELL says ($YAM_CELL) on $LAB_HOST"
     [ "$to" = home ] || lab "test -f ~/$LAB_DIR/routes/nero/${arm}_$to.json" || die "no saved route to $to for the $arm arm on the NERO PC (~/$LAB_DIR/routes/nero; scripts/teleop nero-routes lists them)"
-    pre=$(nero_pre 0.35)
+    nero_helper 0.35; pre=$(nero_pre 0.35)
     [ "$pre" = OK ] || die "not ready on the lab PC:
 $pre"
     echo

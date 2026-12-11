@@ -89,6 +89,10 @@ NERO_VMAX=0.7 NERO_SPEED_PCT=50 tele.sh check    # the helper and RoboCore's cam
 tele.sh status                                   # RoboCore's stack NOT running (tele.sh down if it is)
 ```
 
+nero-try, nero-record and nero-go do this by themselves: they start the helper when it does not run, and restart it at
+the faster cap when it runs too slow for the speed level, but only while both arms' motors are off and no session runs
+(they print one line when they did). With an arm on, they stop and say what to do, as before.
+
 The wrist cameras and the D415: RoboCore's camera helper (uvc_stereo.py) holds them after `check`. For the cameras in
 the headset, stop only it: `python/dev/helpers.sh stop cams` in ~/shamir-teleop (the arm helper keeps running).
 
